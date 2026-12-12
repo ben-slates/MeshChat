@@ -1,0 +1,86 @@
+name: Build iOS IPA & Upload to Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing GitHub Release tag to attach the iOS IPA to'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust iOS target
+        run: |
+          rustup target add aarch64-apple-ios
+
+      - name: Build Rust meshchat-ffi staticlib for iOS (arm64)
+        run: |
+          cargo build --release -p meshchat-ffi --target aarch64-apple-ios
+
+      - name: Create MeshChatFFI.xcframework
+        run: |
+          rm -rf ios/MeshChatFFI.xcframework ios/MeshChat/Generated/headers
+          mkdir -p ios/MeshChat/Generated/headers
+          cp ios/MeshChat/Generated/meshchat_ffiFFI.h ios/MeshChat/Generated/headers/
+          cp ios/MeshChat/Generated/meshchat_ffiFFI.modulemap ios/MeshChat/Generated/headers/module.modulemap
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libmeshchat_ffi.a \
+            -headers ios/MeshChat/Generated/headers \
+            -output ios/MeshChatFFI.xcframework
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+
+      - name: Build unsigned Release iOS app
+        run: |
+          cd ios
+          xcodebuild \
+            -project MeshChat.xcodeproj \
+            -scheme MeshChat \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p dist/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/MeshChat.app dist/Payload/
+          cd dist
+          zip -qry "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" Payload
+          shasum -a 256 "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" > "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256"
+          ls -lh "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa"
+          cat "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256"
+
+      - name: Upload iOS IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "MeshChat $RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" \
+            "dist/MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" \
+            "dist/MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256" \
+            --clobber

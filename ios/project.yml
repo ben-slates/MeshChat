@@ -1,0 +1,37 @@
+name: MeshChat
+options:
+  bundleIdPrefix: com.meshchat
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+
+targets:
+  MeshChat:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MeshChat
+        excludes:
+          - "Info.plist"
+          - "Generated/*.h"
+          - "Generated/*.modulemap"
+          - "Generated/headers/**"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.meshchat.ios
+        INFOPLIST_FILE: MeshChat/Info.plist
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        ENABLE_BITCODE: NO
+    dependencies:
+      - framework: MeshChatFFI.xcframework
+        embed: false
+      - sdk: CoreBluetooth.framework
+      - sdk: Security.framework
+      - sdk: LocalAuthentication.framework
