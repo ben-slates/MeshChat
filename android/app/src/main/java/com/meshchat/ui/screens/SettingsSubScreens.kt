@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.meshchat.ui.components.ContactAvatar
+import com.meshchat.ui.state.MeshGroup
 import com.meshchat.ui.state.MeshUiState
 import com.meshchat.ui.theme.MeshColors
 
@@ -122,7 +124,7 @@ fun EditProfileScreen(
                 modifier = Modifier.clickable(onClick = onPickPhoto),
                 contentAlignment = Alignment.BottomEnd,
             ) {
-                UserAvatar(
+                ContactAvatar(
                     name = state.displayName,
                     photoBytes = state.profilePhotoBytes,
                     sizeDp = 128,
@@ -241,6 +243,163 @@ private fun PolicySection(title: String, body: String) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(body, color = MeshColors.PrimaryText.copy(alpha = 0.9f), fontSize = 13.sp, lineHeight = 19.sp)
+        }
+    }
+}
+
+/** Storage Management Screen */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StorageSettingsScreen(
+    state: MeshUiState,
+    onClearCache: () -> Unit,
+    onClearMessages: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        containerColor = MeshColors.Background,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                title = { Text("Storage & Data", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            PolicySection(
+                title = "Local Storage Summary",
+                body = "• Cached media & temp files: ${state.cacheSizeKb} KB\n• Messages in active session: ${state.messages.size}\n• Saved contacts: ${state.savedContacts.size}\n• Encrypted groups: ${state.groups.size}",
+            )
+            Button(
+                onClick = onClearCache,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
+            ) {
+                Text("Clear Media Cache", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onClearMessages,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MeshColors.Error),
+            ) {
+                Text("Clear All Messages")
+            }
+        }
+    }
+}
+
+/** About MeshChat Screen */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutMeshChatScreen(state: MeshUiState, onBack: () -> Unit) {
+    Scaffold(
+        containerColor = MeshColors.Background,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                title = { Text("About MeshChat", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            PolicySection(
+                title = "MeshChat v0.1.0",
+                body = "Offline Bluetooth Low Energy (BLE) multi-hop encrypted messaging platform powered by a shared Rust core.\n\n• Encryption: ChaCha20-Poly1305\n• Max Hop Depth: 7 Bluetooth relays\n• Direct BLE Links: ${state.connectedBtNeighbors}\n• Packets Relayed: ${state.relayedPacketsCount}\n• Device ID: ${state.deviceIdHex}",
+            )
+        }
+    }
+}
+
+/** Group Information & Member Management Screen */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GroupInfoScreen(
+    group: MeshGroup,
+    state: MeshUiState,
+    onAddMember: (String) -> Unit,
+    onRemoveMember: (String) -> Unit,
+    onDeleteGroup: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val peerMap = state.peers.associateBy { it.deviceIdHex }
+    Scaffold(
+        containerColor = MeshColors.Background,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                title = { Text("Group Info", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                ContactAvatar(name = group.name, isGroup = true, sizeDp = 86)
+                Spacer(Modifier.height(10.dp))
+                Text(group.name, color = MeshColors.PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Group ID: ${group.groupIdHex}", color = MeshColors.PrimaryAccent, fontSize = 12.sp)
+            }
+
+            PolicySection(
+                title = "Members (${group.memberIds.size})",
+                body = if (group.memberIds.isEmpty()) "No members added yet. Share the Group ID & passphrase or add nearby peers below."
+                else group.memberIds.joinToString("\n") { id -> "• ${peerMap[id]?.displayName ?: id.take(8)}" },
+            )
+
+            if (state.peers.isNotEmpty()) {
+                Text("MANAGE NEARBY PEERS", color = MeshColors.SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                state.peers.forEach { p ->
+                    val inGroup = p.deviceIdHex in group.memberIds
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(p.displayName, color = MeshColors.PrimaryText, fontSize = 15.sp)
+                        TextButton(onClick = { if (inGroup) onRemoveMember(p.deviceIdHex) else onAddMember(p.deviceIdHex) }) {
+                            Text(if (inGroup) "Remove" else "Add", color = if (inGroup) MeshColors.Error else MeshColors.PrimaryAccent)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onDeleteGroup,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MeshColors.Error),
+            ) {
+                Text("Leave & Delete Group")
+            }
         }
     }
 }

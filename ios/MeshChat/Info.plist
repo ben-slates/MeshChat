@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>MeshChat</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.meshchat.ios</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>MeshChat uses Bluetooth Low Energy to discover nearby devices and relay end-to-end encrypted offline messages without Wi-Fi or Internet.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>MeshChat uses the microphone only when you record an encrypted voice note.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>MeshChat uses Face ID or Touch ID to unlock your encrypted chats.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>bluetooth-central</string>
+        <string>bluetooth-peripheral</string>
+    </array>
+</dict>
+</plist>
