@@ -1,0 +1,19 @@
+[package]
+name = "meshchat-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared Rust Bluetooth multi-hop mesh networking and cryptography core for MeshChat"
+
+[dependencies]
+thiserror.workspace = true
+chacha20poly1305.workspace = true
+ed25519-dalek.workspace = true
+x25519-dalek.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+rand_core.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true

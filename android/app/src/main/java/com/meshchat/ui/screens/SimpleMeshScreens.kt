@@ -1,0 +1,900 @@
+package com.meshchat.ui.screens
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
+import com.meshchat.media.QrCodeGenerator
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.meshchat.ui.state.ChatMessageUiModel
+import com.meshchat.ui.state.MediaKindUi
+import com.meshchat.ui.state.MeshUiState
+import com.meshchat.ui.state.MeshViewModel
+import com.meshchat.ui.state.MessageDeliveryState
+import com.meshchat.ui.theme.MeshColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+private val avatarPalette = listOf(
+    Color(0xFF00A884),
+    Color(0xFF25D366),
+    Color(0xFF34B7F1),
+    Color(0xFF7E57C2),
+    Color(0xFFFF7043),
+    Color(0xFFEC407A),
+    Color(0xFF26A69A),
+)
+
+private fun avatarColorFor(key: String): Color =
+    avatarPalette[abs(key.hashCode()) % avatarPalette.size]
+
+private fun formatTime(ms: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+/** Reusable circular WhatsApp-style avatar with optional photo, initial, or group icon. */
+@Composable
+fun UserAvatar(
+    name: String,
+    isGroup: Boolean = false,
+    photoBytes: ByteArray? = null,
+    sizeDp: Int = 48,
+) {
+    val bmp = remember(photoBytes) {
+        photoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+    }
+    val bg = if (isGroup) MeshColors.PrimaryAccent else avatarColorFor(name)
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            bmp != null -> {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                )
+            }
+            isGroup -> {
+                Icon(Icons.Default.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.54f).dp))
+            }
+            else -> {
+                Text(
+                    text = name.trim().firstOrNull()?.uppercase() ?: "?",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (sizeDp * 0.42f).sp,
+                )
+            }
+        }
+    }
+}
+
+/** Warning banner shown at the top whenever Bluetooth permissions are missing or Bluetooth is OFF. */
+@Composable
+fun BluetoothAlertBanner(
+    hasBtPermissions: Boolean,
+    isBluetoothOn: Boolean,
+    onFixPermissions: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+) {
+    if (!hasBtPermissions) {
+        Surface(
+            color = MeshColors.Error.copy(alpha = 0.18f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onFixPermissions),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.BluetoothDisabled, contentDescription = null, tint = MeshColors.Error, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Bluetooth permission required — Tap to allow",
+                    color = MeshColors.PrimaryText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    } else if (!isBluetoothOn) {
+        Surface(
+            color = MeshColors.Warning.copy(alpha = 0.18f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onEnableBluetooth),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.BluetoothDisabled, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Bluetooth is OFF — Tap to turn ON",
+                    color = MeshColors.PrimaryText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** Clean 1-step Welcome Setup */
+@Composable
+fun WelcomeSetupScreen(
+    hasBtPermissions: Boolean,
+    isBluetoothOn: Boolean,
+    errorMessage: String?,
+    onStart: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background)
+            .padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(84.dp).clip(CircleShape).background(MeshColors.PrimaryAccent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(44.dp))
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("Welcome to MeshChat", color = MeshColors.PrimaryText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "End-to-end encrypted offline chat over Bluetooth.\nSend messages, photos & voice notes across nearby phones with zero Wi-Fi or Internet.",
+            color = MeshColors.SecondaryText,
+            fontSize = 14.sp,
+        )
+        Spacer(Modifier.height(28.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { if (it.length <= 24) name = it },
+            label = { Text("Enter your name") },
+            placeholder = { Text("e.g. Alex") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (!errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(errorMessage, color = MeshColors.Error, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(22.dp))
+        Button(
+            onClick = { onStart(name.ifBlank { "User" }) },
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
+        ) {
+            Text(
+                when {
+                    !hasBtPermissions -> "Allow Bluetooth & Continue"
+                    !isBluetoothOn -> "Turn On Bluetooth & Continue"
+                    else -> "Continue"
+                },
+                color = MeshColors.Background,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+/** Tab 1 (Default): WhatsApp-style Chats List */
+@Composable
+fun ChatsTab(
+    state: MeshUiState,
+    onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+
+    data class ChatRow(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val isGroup: Boolean,
+        val lastMsg: ChatMessageUiModel?,
+    )
+
+    val allRows = state.peers.map { p ->
+        val last = state.messages.lastOrNull { it.chatId == p.deviceIdHex }
+        val sub = if (p.hopCount == 0) "Direct Bluetooth" else "Via ${p.hopCount} relay phone(s)"
+        ChatRow(p.deviceIdHex, p.displayName, sub, false, last)
+    }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background),
+    ) {
+        // Sleek WhatsApp-style pill search bar
+        Surface(
+            color = MeshColors.CardSurface,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .height(44.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Search chats...", color = MeshColors.SecondaryText, fontSize = 15.sp)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
+                        cursorBrush = SolidColor(MeshColors.PrimaryAccent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        if (allRows.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "No chats yet.\nTurn on Bluetooth on nearby phones — discovered people will appear here automatically.",
+                    color = MeshColors.SecondaryText,
+                    fontSize = 14.sp,
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(allRows) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenChat(row.id, row.title, row.subtitle, row.isGroup) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UserAvatar(name = row.title, isGroup = row.isGroup, sizeDp = 50)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                row.title,
+                                color = MeshColors.PrimaryText,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            row.lastMsg?.let { m ->
+                                Text(
+                                    formatTime(m.timestampMs),
+                                    color = MeshColors.SecondaryText,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val last = row.lastMsg
+                            if (last != null && last.isOutgoing) {
+                                Icon(
+                                    imageVector = if (last.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
+                                    contentDescription = null,
+                                    tint = if (last.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            val preview = when {
+                                last == null -> row.subtitle
+                                last.kind == MediaKindUi.IMAGE -> "📷 Photo"
+                                last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
+                                else -> last.text
+                            }
+                            Text(
+                                preview,
+                                color = MeshColors.SecondaryText,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MeshColors.Divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 80.dp))
+            }
+        }
+        }
+    }
+}
+
+/** Tab 2: Nearby People & Mesh Status */
+@Composable
+fun NearbyTab(
+    state: MeshUiState,
+    onRefresh: () -> Unit,
+    onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background)
+            .padding(16.dp),
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(MeshColors.PrimaryAccent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MeshColors.PrimaryAccent)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(state.statusText, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "${state.connectedBtNeighbors} direct BT link(s) • ${state.relayedPacketsCount} packets relayed",
+                        color = MeshColors.SecondaryText,
+                        fontSize = 12.sp,
+                    )
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MeshColors.PrimaryAccent)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "DISCOVERED PEOPLE (${state.peers.size})",
+            color = MeshColors.SecondaryText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (state.peers.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Scanning for nearby MeshChat phones over Bluetooth...\nKeep Bluetooth ON on all phones.\nMulti-hop relays connect automatically.",
+                    color = MeshColors.SecondaryText,
+                    fontSize = 14.sp,
+                )
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.peers) { peer ->
+                    val sub = if (peer.hopCount == 0) "Direct Bluetooth • E2E Encrypted" else "Via ${peer.hopCount} relay phone(s) • E2E Encrypted"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenChat(peer.deviceIdHex, peer.displayName, sub, false) },
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            UserAvatar(name = peer.displayName, sizeDp = 46)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(peer.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                Text(sub, color = MeshColors.PrimaryAccent, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** WhatsApp-Style Chat Thread Screen (Text, Photos, Voice Notes, Blue Double-Ticks) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatThreadScreen(
+    chatId: String,
+    title: String,
+    subtitle: String,
+    isGroup: Boolean,
+    state: MeshUiState,
+    onSendText: (String) -> Unit,
+    onPickImage: () -> Unit,
+    onToggleVoiceRecord: () -> Unit,
+    onPlayVoiceNote: (ByteArray) -> Unit,
+    onBack: () -> Unit,
+) {
+    var draft by remember { mutableStateOf("") }
+    val threadMessages = state.messages.filter { it.chatId == chatId }
+
+    Scaffold(
+        containerColor = MeshColors.Background,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UserAvatar(name = title, isGroup = isGroup, sizeDp = 38)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(title, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            // Subtle WhatsApp-style dark dot-grid wallpaper background
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 42f
+                var y = step / 2f
+                while (y < size.height) {
+                    var x = step / 2f
+                    while (x < size.width) {
+                        drawCircle(
+                            color = Color(0xFF1A252D),
+                            radius = 1.6f,
+                            center = Offset(x, y),
+                        )
+                        x += step
+                    }
+                    y += step
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                // WhatsApp-style end-to-end encryption notice pill
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        color = MeshColors.CardSurface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "End-to-end encrypted. Relay phones cannot read this chat.",
+                                color = MeshColors.SecondaryText,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(threadMessages) { msg ->
+                        WhatsAppBubble(msg = msg, onPlayVoice = onPlayVoiceNote)
+                    }
+                }
+
+                // Sleek WhatsApp-style bottom composer pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = MeshColors.CardSurface,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 16.dp, end = 4.dp),
+                        ) {
+                            Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        if (state.isRecordingVoice) "Recording voice note..." else "Message",
+                                        color = if (state.isRecordingVoice) MeshColors.Error else MeshColors.SecondaryText,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(MeshColors.PrimaryAccent),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            IconButton(onClick = onPickImage) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = "Send Photo", tint = MeshColors.SecondaryText)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    val hasText = draft.isNotBlank()
+                    IconButton(
+                        onClick = {
+                            if (hasText) {
+                                onSendText(draft)
+                                draft = ""
+                            } else {
+                                onToggleVoiceRecord()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (state.isRecordingVoice) MeshColors.Error else MeshColors.PrimaryAccent),
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                state.isRecordingVoice -> Icons.Default.Stop
+                                hasText -> Icons.AutoMirrored.Filled.Send
+                                else -> Icons.Default.Mic
+                            },
+                            contentDescription = "Send or Voice Note",
+                            tint = Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> Unit) {
+    val bubbleShape = if (msg.isOutgoing) {
+        RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    } else {
+        RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (msg.isOutgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
+            shape = bubbleShape,
+            modifier = Modifier.widthIn(min = 90.dp, max = 290.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                if (!msg.isOutgoing && msg.isGroup) {
+                    Text(
+                        msg.senderName,
+                        color = avatarColorFor(msg.senderName),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+
+                when (msg.kind) {
+                    MediaKindUi.TEXT -> {
+                        Text(msg.text, color = MeshColors.PrimaryText, fontSize = 15.sp)
+                    }
+                    MediaKindUi.IMAGE -> {
+                        val bmp = remember(msg.messageIdHex) {
+                            msg.mediaBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 230.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                            )
+                        } else {
+                            Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp)
+                        }
+                    }
+                    MediaKindUi.VOICE_NOTE -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { msg.mediaBytes?.let(onPlayVoice) }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).background(MeshColors.PrimaryAccent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("Tap to play", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!msg.isOutgoing && msg.hops > 0) {
+                        Text("Relayed (${msg.hops}h) • ", color = MeshColors.SecondaryText, fontSize = 10.sp)
+                    }
+                    Text(formatTime(msg.timestampMs), color = MeshColors.SecondaryText, fontSize = 10.sp)
+                    if (msg.isOutgoing) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (msg.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
+                            contentDescription = null,
+                            tint = if (msg.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Tab 3: WhatsApp-Style Scrollable Settings with Editable Name, Bio, and Profile Picture */
+@Composable
+fun SimpleSettingsTab(
+    state: MeshUiState,
+    onUpdateProfile: (String, String) -> Unit,
+    onPickProfilePhoto: () -> Unit,
+    onToggleBackground: (Boolean) -> Unit,
+    onReset: () -> Unit,
+) {
+    var nameInput by remember(state.displayName) { mutableStateOf(state.displayName) }
+    var bioInput by remember(state.bio) { mutableStateOf(state.bio) }
+    var showQrDialog by remember { mutableStateOf(false) }
+
+    if (showQrDialog) {
+        val qrBitmap = remember(state.deviceIdHex, state.displayName, state.bio) {
+            QrCodeGenerator.generate(state.profileQrPayload(), 560)?.asImageBitmap()
+        }
+        AlertDialog(
+            onDismissRequest = { showQrDialog = false },
+            containerColor = MeshColors.CardSurface,
+            title = {
+                Text("Share Profile QR", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (qrBitmap != null) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "Profile QR Code",
+                                modifier = Modifier.size(230.dp).padding(10.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(state.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(state.bio, color = MeshColors.SecondaryText, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrDialog = false }) {
+                    Text("Close", color = MeshColors.PrimaryAccent)
+                }
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background)
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Profile Header with Tappable Avatar Photo Picker
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.clickable(onClick = onPickProfilePhoto),
+                        contentAlignment = Alignment.BottomEnd,
+                    ) {
+                        UserAvatar(
+                            name = state.displayName,
+                            photoBytes = state.profilePhotoBytes,
+                            sizeDp = 66,
+                        )
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(MeshColors.PrimaryAccent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = "Change Photo", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(state.displayName, color = MeshColors.PrimaryText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        Text(state.bio, color = MeshColors.SecondaryText, fontSize = 13.sp, maxLines = 2)
+                        Text("Tap photo to change picture", color = MeshColors.PrimaryAccent, fontSize = 11.sp)
+                    }
+                }
+
+                HorizontalDivider(color = MeshColors.Divider)
+
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { if (it.length <= 24) nameInput = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = bioInput,
+                    onValueChange = { if (it.length <= 120) bioInput = it },
+                    label = { Text("Bio / About") },
+                    maxLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onUpdateProfile(nameInput, bioInput) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
+                    ) {
+                        Text("Save Profile", color = MeshColors.Background, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { showQrDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = "QR", tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("QR", color = MeshColors.PrimaryAccent)
+                    }
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface), shape = RoundedCornerShape(14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Background Mesh Relay", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold)
+                    Text("Persistent notification keeps your Bluetooth relay node active.", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = state.foregroundServiceEnabled,
+                    onCheckedChange = onToggleBackground,
+                )
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface), shape = RoundedCornerShape(14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Encryption & Multi-Hop", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("Direct BT Links: ${state.connectedBtNeighbors} • Relayed Packets: ${state.relayedPacketsCount}", color = MeshColors.PrimaryText, fontSize = 13.sp)
+                Text(
+                    "Messages, photos & voice notes are end-to-end encrypted with ChaCha20-Poly1305 and automatically hop up to 7 phones away through Bluetooth relay nodes. Relay phones cannot read your chats.",
+                    color = MeshColors.SecondaryText,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onReset,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MeshColors.Error),
+        ) {
+            Text("Clear Identity & Reset Keys")
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+}

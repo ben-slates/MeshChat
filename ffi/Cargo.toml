@@ -1,0 +1,21 @@
+[package]
+name = "meshchat-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "UniFFI bindings exposing MeshChat Bluetooth multi-hop encrypted mesh core to Android (Kotlin)"
+
+[lib]
+name = "meshchat_ffi"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+meshchat-core = { path = "../core" }
+uniffi = { version = "0.28", features = ["cli"] }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
