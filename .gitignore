@@ -11,6 +11,9 @@ android/local.properties
 *.apk
 *.aab
 *.dex
+*.jks
+*.keystore
+keystore.properties
 
 # IDE / OS
 .idea/
