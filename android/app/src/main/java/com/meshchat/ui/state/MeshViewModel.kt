@@ -61,6 +61,7 @@ data class MeshUiState(
     val relayedPacketsCount: Int = 0,
     val isRecordingVoice: Boolean = false,
     val foregroundServiceEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
     val messages: List<ChatMessageUiModel> = emptyList(),
     val statusText: String = "Bluetooth Mesh Ready",
@@ -91,6 +92,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             hasIdentity = keystore.hasStoredIdentity(),
             bio = profilePrefs.getString("bio", "Hey there! I am using MeshChat.") ?: "Hey there! I am using MeshChat.",
             profilePhotoBytes = if (avatarFile.exists()) runCatching { avatarFile.readBytes() }.getOrNull() else null,
+            biometricLockEnabled = profilePrefs.getBoolean("biometric_lock", false),
         )
     )
     val uiState: StateFlow<MeshUiState> = _uiState.asStateFlow()
@@ -296,6 +298,11 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }.onFailure { err ->
             _uiState.update { it.copy(statusText = "Send failed: ${err.message}") }
         }
+    }
+
+    fun setBiometricLockEnabled(enabled: Boolean) {
+        profilePrefs.edit().putBoolean("biometric_lock", enabled).apply()
+        _uiState.update { it.copy(biometricLockEnabled = enabled) }
     }
 
     fun toggleForegroundService(enabled: Boolean) {

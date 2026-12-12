@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,19 +16,26 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -728,18 +736,18 @@ private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> 
     }
 }
 
-/** Tab 3: WhatsApp-Style Scrollable Settings with Editable Name, Bio, and Profile Picture */
+/** Tab 3: Flagship WhatsApp-Style Settings Menu (Profile, QR, Fingerprint Lock, Privacy Policy) */
 @Composable
 fun SimpleSettingsTab(
     state: MeshUiState,
-    onUpdateProfile: (String, String) -> Unit,
-    onPickProfilePhoto: () -> Unit,
+    onOpenEditProfile: () -> Unit,
+    onToggleBiometricLock: (Boolean) -> Unit,
     onToggleBackground: (Boolean) -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
     onReset: () -> Unit,
 ) {
-    var nameInput by remember(state.displayName) { mutableStateOf(state.displayName) }
-    var bioInput by remember(state.bio) { mutableStateOf(state.bio) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     if (showQrDialog) {
         val qrBitmap = remember(state.deviceIdHex, state.displayName, state.bio) {
@@ -749,7 +757,7 @@ fun SimpleSettingsTab(
             onDismissRequest = { showQrDialog = false },
             containerColor = MeshColors.CardSurface,
             title = {
-                Text("Share Profile QR", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
+                Text("My Profile QR", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
             },
             text = {
                 Column(
@@ -757,7 +765,7 @@ fun SimpleSettingsTab(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (qrBitmap != null) {
-                        Surface(color = Color.White, shape = RoundedCornerShape(14.dp)) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) {
                             Image(
                                 bitmap = qrBitmap,
                                 contentDescription = "Profile QR Code",
@@ -765,14 +773,43 @@ fun SimpleSettingsTab(
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text(state.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text(state.bio, color = MeshColors.SecondaryText, fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(state.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text(state.bio, color = MeshColors.SecondaryText, fontSize = 13.sp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showQrDialog = false }) {
-                    Text("Close", color = MeshColors.PrimaryAccent)
+                    Text("Done", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Clear Identity & Keys?", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This wipes your local profile and generates brand-new encryption keys. Existing peers will see you as a new contact.",
+                    color = MeshColors.SecondaryText,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    onReset()
+                }) {
+                    Text("Clear", color = MeshColors.Error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
                 }
             },
         )
@@ -782,119 +819,180 @@ fun SimpleSettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .background(MeshColors.Background)
-            .verticalScroll(rememberScrollState())
-            .imePadding()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
-        // Profile Header with Tappable Avatar Photo Picker
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
+        // WhatsApp-style Profile Header Row (Tap to Edit Profile; QR icon on right)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenEditProfile)
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.clickable(onClick = onPickProfilePhoto),
-                        contentAlignment = Alignment.BottomEnd,
-                    ) {
-                        UserAvatar(
-                            name = state.displayName,
-                            photoBytes = state.profilePhotoBytes,
-                            sizeDp = 66,
-                        )
-                        Box(
-                            Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(MeshColors.PrimaryAccent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Default.CameraAlt, contentDescription = "Change Photo", tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(state.displayName, color = MeshColors.PrimaryText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                        Text(state.bio, color = MeshColors.SecondaryText, fontSize = 13.sp, maxLines = 2)
-                        Text("Tap photo to change picture", color = MeshColors.PrimaryAccent, fontSize = 11.sp)
-                    }
-                }
-
-                HorizontalDivider(color = MeshColors.Divider)
-
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { if (it.length <= 24) nameInput = it },
-                    label = { Text("Display Name") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = bioInput,
-                    onValueChange = { if (it.length <= 120) bioInput = it },
-                    label = { Text("Bio / About") },
-                    maxLines = 2,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onUpdateProfile(nameInput, bioInput) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
-                    ) {
-                        Text("Save Profile", color = MeshColors.Background, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = { showQrDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = "QR", tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("QR", color = MeshColors.PrimaryAccent)
-                    }
-                }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface), shape = RoundedCornerShape(14.dp)) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Background Mesh Relay", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold)
-                    Text("Persistent notification keeps your Bluetooth relay node active.", color = MeshColors.SecondaryText, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = state.foregroundServiceEnabled,
-                    onCheckedChange = onToggleBackground,
-                )
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface), shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Encryption & Multi-Hop", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("Direct BT Links: ${state.connectedBtNeighbors} • Relayed Packets: ${state.relayedPacketsCount}", color = MeshColors.PrimaryText, fontSize = 13.sp)
+            UserAvatar(
+                name = state.displayName,
+                photoBytes = state.profilePhotoBytes,
+                sizeDp = 62,
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    "Messages, photos & voice notes are end-to-end encrypted with ChaCha20-Poly1305 and automatically hop up to 7 phones away through Bluetooth relay nodes. Relay phones cannot read your chats.",
-                    color = MeshColors.SecondaryText,
-                    fontSize = 12.sp,
+                    state.displayName,
+                    color = MeshColors.PrimaryText,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    state.bio,
+                    color = MeshColors.SecondaryText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { showQrDialog = true }) {
+                Icon(Icons.Default.QrCode2, contentDescription = "Share QR", tint = MeshColors.PrimaryAccent, modifier = Modifier.size(26.dp))
+            }
+        }
+
+        HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp)
+        Spacer(Modifier.height(6.dp))
+
+        SettingsNavRow(
+            icon = Icons.Default.Person,
+            title = "Profile",
+            subtitle = "Edit display name, bio, and profile photo",
+            onClick = onOpenEditProfile,
+        )
+
+        SettingsToggleRow(
+            icon = Icons.Default.Fingerprint,
+            title = "Fingerprint Lock",
+            subtitle = "Require fingerprint or screen lock when opening MeshChat",
+            checked = state.biometricLockEnabled,
+            onCheckedChange = onToggleBiometricLock,
+        )
+
+        SettingsToggleRow(
+            icon = Icons.Default.NotificationsActive,
+            title = "Background Mesh Relay",
+            subtitle = "Keep Bluetooth relay active with a persistent notification",
+            checked = state.foregroundServiceEnabled,
+            onCheckedChange = onToggleBackground,
+        )
+
+        SettingsNavRow(
+            icon = Icons.Default.Policy,
+            title = "Privacy Policy",
+            subtitle = "Zero servers, zero internet, ChaCha20-Poly1305 E2E encryption",
+            onClick = onOpenPrivacyPolicy,
+        )
+
+        HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+
+        // Compact Mesh Telemetry Card
+        Surface(
+            color = MeshColors.CardSurface,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .border(0.5.dp, MeshColors.CardBorder, RoundedCornerShape(14.dp)),
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        "ChaCha20-Poly1305 • Up to 7 Bluetooth Hops",
+                        color = MeshColors.PrimaryText,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        "${state.connectedBtNeighbors} direct BT link(s) • ${state.relayedPacketsCount} packet(s) relayed",
+                        color = MeshColors.SecondaryText,
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
 
         Spacer(Modifier.height(6.dp))
-        OutlinedButton(
-            onClick = onReset,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MeshColors.Error),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showResetConfirm = true }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Clear Identity & Reset Keys")
+            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MeshColors.Error, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(18.dp))
+            Column {
+                Text("Clear Identity & Reset Keys", color = MeshColors.Error, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Wipe local profile and generate new encryption keys", color = MeshColors.SecondaryText, fontSize = 12.sp)
+            }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = MeshColors.PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MeshColors.SecondaryText)
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = MeshColors.PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MeshColors.PrimaryAccent,
+            ),
+        )
     }
 }

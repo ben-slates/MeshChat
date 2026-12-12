@@ -57,4 +57,6 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     // Pure-Java QR code generator for Profile QR sharing
     implementation("com.google.zxing:core:3.5.3")
+    // Android BiometricPrompt (Fingerprint / Face / Device Credential App Lock)
+    implementation("androidx.biometric:biometric:1.1.0")
 }
