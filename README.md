@@ -1,116 +1,56 @@
 # MeshChat
 
-**Offline Bluetooth Multi-Hop End-to-End Encrypted Messaging for Android**
-
-MeshChat is a decentralized peer-to-peer messaging application that lets Android phones exchange **encrypted text messages, photos, and voice notes** purely over **Bluetooth Low Energy (BLE) Mesh** — with **zero Wi-Fi, zero mobile data, zero internet, and zero pairing popups**.
-
-Messages automatically hop across up to **7 intermediate relay phones** (`Alice → Bob → Charlie`). Intermediate relay nodes verify packet signatures and forward raw ciphertext bytes, while **end-to-end ChaCha20-Poly1305 encryption** ensures relay phones cannot view, decrypt, or tamper with messages, photos, or voice notes.
+Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop messaging for Android, powered by a shared Rust networking and cryptography core. Communicate via text, photos, and voice notes across nearby and multi-hop relay phones with zero Wi-Fi, cellular data, internet, or central servers.
 
 ---
 
 ## Key Features
 
-- **100% Offline Bluetooth-Only Mesh:** No `INTERNET` or Wi-Fi permissions in `AndroidManifest.xml`.
-- **Dual-Role BLE GATT Mesh (Zero Pairing):** Every phone simultaneously runs a BLE Advertiser + GATT Server (Peripheral) and a BLE Scanner + GATT Client (Central) with 517-byte MTU negotiation and automatic packet fragmentation/reassembly.
-- **Multi-Hop Relaying (`TTL = 7`):** Reach people beyond direct Bluetooth range through intermediate MeshChat phones with LRU loop prevention (`DedupCache`) and randomized relay backoff.
-- **End-to-End Encrypted Media:** Send **Text**, **compressed Photos (JPEG ≤ 80 KB)**, and **Voice Notes (AAC/M4A)** up to 512 KB per packet — all encrypted inside the ChaCha20-Poly1305 ciphertext.
-- **Modern Cryptography (Shared Rust Core):**
-  - **ChaCha20-Poly1305** AEAD with header AAD binding (immutable fields authenticated; mutable `ttl` excluded so multi-hop decrements preserve authenticity).
-  - **X25519** Diffie-Hellman + **HKDF-SHA256** directional session keys (`tx_key ≠ rx_key` to defeat reflection attacks).
-  - **Ed25519** digital signatures verified before processing or forwarding.
-  - **64-slot sliding `ReplayWindow`** + strictly monotonic non-repeating 96-bit AEAD nonces.
-  - **Android Keystore AES-256-GCM** protection for private identity keys at rest.
-- **WhatsApp-Style Dark UI (Jetpack Compose):**
-  - Edge-to-edge dark theme (`#0B141A`, `#1F2C34`, `#005C4B`, `#00A884`), chat search bar, colored/photo avatars, inline image & playable voice-note bubbles, blue delivery double-ticks (`✓✓`), and subtle dot-grid chat wallpaper.
-  - **Profile Settings & QR Code Sharing:** Edit Display Name, Bio/About, and Profile Picture, and share your cryptographic profile via scannable QR code.
-  - **Persistent Foreground Service & Notifications:** Keeps the Bluetooth mesh relay alive in the background and delivers high-priority Android notifications for incoming messages.
-  - **Auto-Prompt Permissions & Bluetooth:** Automatically prompts for Bluetooth permissions and "Turn on Bluetooth" whenever the app opens or resumes.
+- **Zero-Internet Bluetooth Mesh:** `AndroidManifest.xml` requests no `INTERNET` or Wi-Fi permissions. Discovery and packet delivery run purely over dual-role BLE GATT (Central + Peripheral) with 517-byte MTU negotiation and framed chunking.
+- **Multi-Hop Relaying (`TTL = 7`):** Intermediate MeshChat phones automatically verify packet signatures, decrement `TTL`, drop duplicates via a bounded LRU `DedupCache`, and relay opaque ciphertext to neighboring phones.
+- **End-to-End Encrypted Media:** Send UTF-8 text, compressed JPEG photos (`<= 80 KB`), and AAC/M4A voice notes (up to `512 KiB` per `MeshPacket v2`) encrypted with `ChaCha20-Poly1305` using directional `X25519` + `HKDF-SHA256` keys and `Ed25519` signatures. Relay phones cannot decrypt direct chats.
+- **On-Device Security:** Private keys are zeroized on drop in Rust (`zeroize`) and encrypted at rest using hardware-backed Android Keystore (`AES-256-GCM`). Includes optional **Fingerprint / Biometric App Lock** (`androidx.biometric`).
+- **WhatsApp-Style Dark UI (Jetpack Compose):** Dark theme (`#0B141A` / `#131E26` / `#00A884`), chat search, inline photo & voice-note playback, delivery double-ticks (`✓✓`), editable Display Name / Bio / Profile Photo, scannable Profile QR code (`com.google.zxing:core`), high-priority message notifications, in-app Privacy Policy viewer, and an auto-starting persistent Foreground Service (`connectedDevice`).
 
 ---
 
-## Architecture Overview
+## Prerequisites
 
-```
-┌───────────────────────────────────────────────────────────────────┐
-│                Android UI (Kotlin + Jetpack Compose)              │
-│   MainActivity • SimpleMeshScreens • MeshViewModel • Theme        │
-├───────────────────────────────────────────────────────────────────┤
-│            Platform Services & Media (Android Kotlin)             │
-│  BluetoothMeshEngine (BLE GATT Central+Peripheral, 517B MTU)      │
-│  MeshForegroundService • KeystoreIdentityStore                    │
-│  ImageCompressor • VoiceNoteManager • QrCodeGenerator • Notifier  │
-├───────────────────────────────────────────────────────────────────┤
-│                  UniFFI Bridge (ffi/ — meshchat-ffi)              │
-│   Thread-safe MeshEngine • MediaKindFfi • uniffi-bindgen Kotlin   │
-├───────────────────────────────────────────────────────────────────┤
-│              Shared Rust Mesh Core (core/ — meshchat-core)        │
-│   identity • crypto • packet • dedup • peer • scheduler           │
-│   storage • routing (Multi-hop TTL=7 + Store-and-Forward)         │
-└───────────────────────────────────────────────────────────────────┘
-```
-
-For an A-to-Z file-by-file, function-by-function technical breakdown of the entire codebase, see **[DOCUMENTATION.md](DOCUMENTATION.md)**.
-
----
-
-## Repository Layout
-
-```
-MeshChat/
-├── Cargo.toml                 # Rust workspace (core + ffi)
-├── core/                      # Shared Rust mesh & cryptography engine
-│   ├── src/
-│   │   ├── identity/mod.rs    # Ed25519 + X25519 DeviceIdentity & DeviceId
-│   │   ├── crypto/mod.rs      # ChaCha20-Poly1305, X25519, HKDF, Ed25519, ReplayWindow
-│   │   ├── packet/mod.rs      # Versioned v2 binary packet codec (up to 512 KB)
-│   │   ├── dedup/mod.rs       # Bounded LRU deduplication cache
-│   │   ├── peer/mod.rs        # Discovered peer table with inactivity expiration
-│   │   ├── scheduler/mod.rs   # Priority TX queue with randomized backoff
-│   │   ├── storage/mod.rs     # StorageBackend trait, InMemoryStorage, FileStorage
-│   │   └── routing/mod.rs     # MeshNode multi-hop routing & store-and-forward
-│   └── tests/
-│       ├── mesh_integration.rs
-│       └── security_and_perf.rs
-├── ffi/                       # UniFFI 0.28 Kotlin bridge & bindgen CLI
-│   ├── src/lib.rs
-│   ├── src/bin/uniffi-bindgen.rs
-│   └── tests/ffi_interop.rs
-├── android/                   # Native Android Jetpack Compose app
-│   └── app/src/main/
-│       ├── AndroidManifest.xml
-│       ├── java/com/meshchat/
-│       │   ├── MainActivity.kt
-│       │   ├── bluetooth/BluetoothMeshEngine.kt
-│       │   ├── media/{MediaHelpers.kt, ProfileQrAndNotifier.kt}
-│       │   ├── security/KeystoreIdentityStore.kt
-│       │   ├── service/MeshForegroundService.kt
-│       │   └── ui/{state/MeshViewModel.kt, screens/SimpleMeshScreens.kt, theme/Theme.kt}
-│       ├── java/uniffi/meshchat_ffi/meshchat_ffi.kt
-│       ├── jniLibs/{arm64-v8a,x86_64}/libmeshchat_ffi.so
-│       └── res/               # Adaptive vector/SVG app icon
-├── protocol/packet-format.md  # Binary wire protocol specification
-├── docs/                      # Architecture, security, protocol, and dev guides
-├── DOCUMENTATION.md           # Complete A-to-Z codebase reference
-└── DEVELOPMENT_STATUS.md      # Build & test status log
-```
-
----
-
-## Building from Source
-
-### Prerequisites
 - **Rust** stable toolchain (`rustup`) with Android targets:
   ```bash
   rustup target add aarch64-linux-android x86_64-linux-android
   ```
-- **JDK 21**, **Gradle 8.11+**, **Android SDK (API 35)**, and **Android NDK 27.2**
+- **JDK 17+** (tested with JDK 21) and **Gradle 8.11+**
+- **Android SDK** (`compileSdk = 35`, `minSdk = 26`) and **Android NDK** (tested with NDK `27.2.12479018`)
 
-### 1. Run Rust Core & Multi-Hop Tests
+---
+
+## Configuration & Environment Variables
+
+| Variable / File | Required For | Purpose |
+|---|---|---|
+| `ANDROID_HOME` | Android Gradle & NDK builds | Path to your Android SDK directory |
+| `JAVA_HOME` | Gradle | Path to JDK 17 or JDK 21 installation |
+| `android/local.properties` | Gradle (`:app:assembleDebug`) | Sets `sdk.dir=/path/to/android/sdk` (gitignored) |
+| `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` | Cross-compiling `arm64-v8a` | Points Cargo to NDK `aarch64-linux-android26-clang` |
+| `CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER` | Cross-compiling `x86_64` | Points Cargo to NDK `x86_64-linux-android26-clang` |
+
+---
+
+## Quick Start
+
+### 1. Clone and Run the Rust Test Suite
+
 ```bash
+git clone git@github.com:ben-slates/MeshChat.git
+cd MeshChat
 cargo test --workspace
 ```
 
 ### 2. Cross-Compile Native Android Libraries (`arm64-v8a` & `x86_64`)
+
+Prebuilt stripped libraries are included in `android/app/src/main/jniLibs/`. To rebuild them from Rust source:
+
 ```bash
 NDK_BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang"
@@ -125,23 +65,98 @@ cp target/x86_64-linux-android/release/libmeshchat_ffi.so android/app/src/main/j
 "$NDK_BIN/llvm-strip" android/app/src/main/jniLibs/*/libmeshchat_ffi.so
 ```
 
-### 3. Build & Install the Android APK
+### 3. Build and Install the Android APK
+
+Create `android/local.properties` pointing to your Android SDK:
+
+```bash
+echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+```
+
+Build and install the debug APK:
+
 ```bash
 cd android
-gradle :app:assembleDebug
+gradle :app:assembleDebug --no-daemon
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## Security Summary
+## Project Structure
 
-- **No Custom Crypto:** Uses audited Rust crates (`chacha20poly1305`, `ed25519-dalek`, `x25519-dalek`, `hkdf`, `sha2`, `zeroize`).
-- **Relay Confidentiality:** Intermediate relay phones only see packet routing headers (`sender_id`, `dest_id`, `ttl`, `message_id`) and opaque encrypted ciphertext. Even if a relay phone is compromised or its Bluetooth traffic is sniffed, direct chats cannot be decrypted.
-- **Anti-Replay & Anti-Loop:** Every peer pair tracks a 64-slot sliding sequence-number window (`ReplayWindow`) and a bounded LRU `(sender_id, message_id)` deduplication cache (`DedupCache`).
+```text
+MeshChat/
+├── Cargo.toml                         # Rust workspace (core + ffi)
+├── core/                              # Shared Rust mesh networking & crypto engine (meshchat-core)
+│   ├── src/
+│   │   ├── identity/mod.rs            # Ed25519 + X25519 DeviceIdentity & self-certifying DeviceId
+│   │   ├── crypto/mod.rs              # ChaCha20-Poly1305, X25519, HKDF-SHA256, Ed25519, ReplayWindow
+│   │   ├── packet/mod.rs              # MeshPacket v2 binary codec (up to 512 KiB, TTL excluded from AAD/sig)
+│   │   ├── dedup/mod.rs               # Bounded LRU DedupCache keyed by (DeviceId, MessageId)
+│   │   ├── peer/mod.rs                # Discovered PeerTable with inactivity expiration
+│   │   ├── scheduler/mod.rs           # Priority TxScheduler with randomized backoff
+│   │   ├── storage/mod.rs             # StorageBackend trait, InMemoryStorage, atomic FileStorage
+│   │   └── routing/mod.rs             # MeshNode multi-hop routing, ACKs, store-and-forward
+│   └── tests/
+│       ├── mesh_integration.rs        # Multi-hop, loop prevention, replay, store-and-forward tests
+│       └── security_and_perf.rs       # 250+ packet fuzz tests, 5-node ring test, 200 KB media benchmark
+├── ffi/                               # UniFFI 0.28 Kotlin bindings (meshchat-ffi)
+│   ├── src/lib.rs                     # Thread-safe MeshEngine & MediaKindFfi envelope
+│   ├── src/bin/uniffi-bindgen.rs      # Kotlin bindings generator CLI
+│   └── tests/ffi_interop.rs           # 3-phone multi-hop encrypted Text + Image + VoiceNote test
+├── android/                           # Native Android Kotlin + Jetpack Compose app
+│   └── app/src/main/
+│       ├── AndroidManifest.xml        # Bluetooth-only permissions, adjustResize, Foreground Service
+│       ├── java/com/meshchat/
+│       │   ├── MainActivity.kt        # Edge-to-edge Activity, BT auto-prompt, Biometric lock, BackHandler
+│       │   ├── bluetooth/BluetoothMeshEngine.kt
+│       │   ├── media/{MediaHelpers.kt, ProfileQrAndNotifier.kt}
+│       │   ├── security/{KeystoreIdentityStore.kt, BiometricLockHelper.kt}
+│       │   ├── service/MeshForegroundService.kt
+│       │   └── ui/{state/MeshViewModel.kt, screens/, theme/Theme.kt}
+│       └── java/uniffi/meshchat_ffi/meshchat_ffi.kt
+├── DOCUMENTATION.md                   # Complete A-to-Z technical reference with Mermaid diagrams
+├── protocol/packet-format.md          # Mesh packet wire specification
+└── docs/                              # Architecture, security, protocol, and development notes
+```
 
 ---
 
+## Development & Testing
+
+### Running Rust Tests
+
+```bash
+# Run all 19 unit, integration, fuzz, and 3-phone FFI interop tests
+cargo test --workspace
+```
+
+### Regenerating UniFFI Kotlin Bindings
+
+Whenever you change `ffi/src/lib.rs`, regenerate `meshchat_ffi.kt`:
+
+```bash
+cargo build -p meshchat-ffi
+cargo run -p meshchat-ffi --bin uniffi-bindgen -- generate \
+  --library target/debug/libmeshchat_ffi.so \
+  --language kotlin \
+  --out-dir android/app/src/main/java
+```
+
+### Deep Technical Reference
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for byte-level wire diagrams, cryptographic key-derivation graphs, BLE GATT connection sequences, `PacketAssembler` state machines, and threat-model mitigations.
+
+---
+
+## Contributing
+
+1. Fork the repository and create a feature branch from `main`.
+2. Ensure `cargo test --workspace` passes with zero warnings.
+3. If modifying `ffi/src/lib.rs`, regenerate Kotlin bindings with `uniffi-bindgen` and verify `gradle :app:assembleDebug`.
+4. Open a pull request describing your changes.
+
 ## License
 
-Dual-licensed under **MIT** or **Apache-2.0**.
+Dual-licensed under **MIT** or **Apache-2.0** (as declared in `Cargo.toml`).
