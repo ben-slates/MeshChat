@@ -1,256 +1,666 @@
-# MeshChat — Complete A-to-Z Codebase Documentation
+# MeshChat — Complete Engineering Documentation (A–Z)
 
-This document provides a complete, file-by-file and symbol-by-symbol technical reference for the entire **MeshChat** repository — covering the Rust core mesh engine, cryptography, binary packet format, UniFFI Kotlin bindings, Android BLE GATT mesh transport, media pipelines, Android Keystore security, Foreground Service, and Jetpack Compose UI.
+> **Version:** 0.1.0 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)  
+> **Stack:** Shared Rust Core (`meshchat-core`) + UniFFI 0.28 (`meshchat-ffi`) + Native Android Kotlin / Jetpack Compose (`android/`)  
+> **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
+> **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
 
 ---
 
 ## Table of Contents
 
-1. [Workspace & Build Configuration](#1-workspace--build-configuration)
-2. [Rust Core (`core/` — `meshchat-core`)](#2-rust-core-core--meshchat-core)
-   - [2.1 `core/src/lib.rs` & `core/src/error.rs`](#21-coresrclibrs--coresrcerrorrs)
-   - [2.2 `core/src/identity/mod.rs`](#22-coresrcidentitymodrs)
-   - [2.3 `core/src/crypto/mod.rs`](#23-coresrccryptomodrs)
-   - [2.4 `core/src/packet/mod.rs`](#24-coresrcpacketmodrs)
-   - [2.5 `core/src/dedup/mod.rs`](#25-coresrcdedupmodrs)
-   - [2.6 `core/src/peer/mod.rs`](#26-coresrcpeermodrs)
-   - [2.7 `core/src/scheduler/mod.rs`](#27-coresrcschedulermodrs)
-   - [2.8 `core/src/storage/mod.rs`](#28-coresrcstoragemodrs)
-   - [2.9 `core/src/routing/mod.rs`](#29-coresrcroutingmodrs)
-   - [2.10 Rust Test Suites (`core/tests/`)](#210-rust-test-suites-coretests)
-3. [UniFFI Bridge (`ffi/` — `meshchat-ffi`)](#3-uniffi-bridge-ffi--meshchat-ffi)
-4. [Android Application (`android/`)](#4-android-application-android)
-   - [4.1 Manifest, Gradle & ProGuard](#41-manifest-gradle--proguard)
-   - [4.2 `BluetoothMeshEngine.kt` (BLE GATT Dual-Role Mesh)](#42-bluetoothmeshenginekt-ble-gatt-dual-role-mesh)
-   - [4.3 `MeshForegroundService.kt`](#43-meshforegroundservicekt)
-   - [4.4 `KeystoreIdentityStore.kt`](#44-keystoreidentitystorekt)
-   - [4.5 `MediaHelpers.kt` & `ProfileQrAndNotifier.kt`](#45-mediahelperskt--profileqrandnotifierkt)
-   - [4.6 `MeshViewModel.kt`](#46-meshviewmodelkt)
-   - [4.7 `MainActivity.kt`, `SimpleMeshScreens.kt` & `Theme.kt`](#47-mainactivitykt-simplemeshscreenskt--themekt)
-   - [4.8 Adaptive Vector / SVG App Icon](#48-adaptive-vector--svg-app-icon)
-5. [End-to-End Multi-Hop Data Flow](#5-end-to-end-multi-hop-data-flow)
-6. [Security Properties & Threat Model](#6-security-properties--threat-model)
+1. [Executive System Architecture & Mesh Topology](#1-executive-system-architecture--mesh-topology)
+2. [Complete Repository & Dependency Map](#2-complete-repository--dependency-map)
+3. [Binary Wire Protocol Specification (`MeshPacket v2`)](#3-binary-wire-protocol-specification-meshpacket-v2)
+4. [Cryptographic Architecture & Key Lifecycle](#4-cryptographic-architecture--key-lifecycle)
+5. [Multi-Hop Routing, Deduplication & Store-and-Forward](#5-multi-hop-routing-deduplication--store-and-forward)
+6. [Rust Core (`meshchat-core`) — Complete API Reference](#6-rust-core-meshchat-core--complete-api-reference)
+7. [UniFFI Cross-Language Bridge (`meshchat-ffi`)](#7-uniffi-cross-language-bridge-meshchat-ffi)
+8. [Android BLE GATT Dual-Role Mesh Transport](#8-android-ble-gatt-dual-role-mesh-transport)
+9. [Media, QR Profile Sharing & Notification Pipelines](#9-media-qr-profile-sharing--notification-pipelines)
+10. [Android Lifecycle, Threading & State Architecture](#10-android-lifecycle-threading--state-architecture)
+11. [WhatsApp-Style UI Design System & Navigation](#11-whatsapp-style-ui-design-system--navigation)
+12. [Automated Test & Verification Matrix](#12-automated-test--verification-matrix)
+13. [Security Threat Model & Attack Mitigation Matrix](#13-security-threat-model--attack-mitigation-matrix)
+14. [Build, Cross-Compilation & Troubleshooting Playbook](#14-build-cross-compilation--troubleshooting-playbook)
 
 ---
 
-## 1. Workspace & Build Configuration
+## 1. Executive System Architecture & Mesh Topology
 
-### `Cargo.toml`
-Defines a Rust 2021 Cargo workspace (`resolver = "2"`) with two crates:
-- `core` (`meshchat-core`): pure Rust networking, routing, and cryptography engine.
-- `ffi` (`meshchat-ffi`): UniFFI 0.28 `cdylib`/`staticlib` + `uniffi-bindgen` binary that generates Kotlin JNA bindings.
+MeshChat is structured as a strict 4-layer stack where **all cryptography, binary serialization, replay protection, deduplication, and multi-hop routing live in a single memory-safe Rust core**, while Android handles BLE GATT radio I/O, hardware Keystore protection, media codecs, foreground lifecycle, and Jetpack Compose rendering.
 
-Workspace-pinned dependencies:
-- `chacha20poly1305 = "0.10"`, `ed25519-dalek = "2.1"`, `x25519-dalek = "2.0"`, `hkdf = "0.12"`, `sha2 = "0.10"`, `rand_core = "0.6"`, `rand = "0.8"`, `zeroize = "1.8"`, `serde = "1.0"`, `serde_json = "1.0"`, `thiserror = "2.0"`.
+### 1.1 Layered Architecture Graph
+
+```mermaid
+flowchart TD
+    subgraph UI["Layer 1: Android UI (Kotlin + Jetpack Compose)"]
+        A1["MainActivity (Edge-to-Edge, BackHandler, BT Auto-Prompt)"]
+        A2["SimpleMeshScreens (Chats, Nearby, ChatThread, Settings + QR)"]
+        A3["Theme (WhatsApp Dark Palette)"]
+    end
+
+    subgraph VM["Layer 2: State, Media & Platform Services (Android)"]
+        B1["MeshViewModel (StateFlow, 40ms TX Pump, 8s Sync)"]
+        B2["BluetoothMeshEngine (BLE GATT Server + Client, 517B MTU)"]
+        B3["MeshForegroundService (Persistent ConnectedDevice Notification)"]
+        B4["KeystoreIdentityStore (Hardware AES-256-GCM)"]
+        B5["ImageCompressor & VoiceNoteManager"]
+        B6["QrCodeGenerator & MessageNotifier"]
+    end
+
+    subgraph FFI["Layer 3: UniFFI 0.28 Bridge (ffi/ — meshchat-ffi)"]
+        C1["meshchat_ffi.kt (Generated JNA Kotlin Bindings)"]
+        C2["libmeshchat_ffi.so (arm64-v8a / x86_64)"]
+        C3["MeshEngine (Mutex<MeshNode>, MediaKindFfi Envelope)"]
+    end
+
+    subgraph CORE["Layer 4: Shared Rust Mesh Core (core/ — meshchat-core)"]
+        D1["routing (MeshNode, Multi-Hop TTL=7, Store-and-Forward)"]
+        D2["crypto (X25519, HKDF-SHA256, ChaCha20-Poly1305, Ed25519, ReplayWindow)"]
+        D3["packet (MeshPacket v2 Binary Codec, up to 512 KB)"]
+        D4["identity (DeviceIdentity, Self-Certifying DeviceId, ZeroizeOnDrop)"]
+        D5["dedup (LRU DedupCache) & peer (PeerTable)"]
+        D6["scheduler (Priority TxScheduler + Randomized Backoff)"]
+    end
+
+    A1 --> B1
+    A2 --> B1
+    B1 --> B2
+    B1 --> B3
+    B1 --> B4
+    B1 --> B5
+    B1 --> B6
+    B1 --> C1
+    C1 --> C2
+    C2 --> C3
+    C3 --> D1
+    D1 --> D2
+    D1 --> D3
+    D1 --> D4
+    D1 --> D5
+    D1 --> D6
+```
+
+### 1.2 Three-Phone Multi-Hop Relay Topology (End-to-End Encrypted)
+
+When **Alice** and **Charlie** are outside direct Bluetooth range of each other, **Bob** acts as a zero-knowledge Bluetooth relay. Bob verifies Alice's Ed25519 signature, decrements `TTL`, deduplicates loops, and forwards the opaque ciphertext — **Bob cannot read, view, or decrypt Alice ↔ Charlie's text, photos, or voice notes**.
+
+```mermaid
+flowchart LR
+    subgraph Alice["Phone A: Alice"]
+        A_APP["Plaintext: Text / Photo / Voice"]
+        A_ENC["Encrypt (ChaCha20-Poly1305)<br/>Key = X25519(Alice, Charlie)<br/>Sign = Ed25519(Alice)"]
+        A_APP --> A_ENC
+    end
+
+    subgraph Bob["Phone B: Bob (Intermediate Relay)"]
+        B_VER["1. DedupCache Check<br/>2. Verify Ed25519(Alice)<br/>3. dest_id != Bob (CANNOT DECRYPT)<br/>4. TTL = TTL - 1<br/>5. Randomized Backoff (20-80ms)"]
+    end
+
+    subgraph Charlie["Phone C: Charlie"]
+        C_DEC["1. DedupCache + ReplayWindow<br/>2. Verify Ed25519(Alice)<br/>3. Decrypt (ChaCha20-Poly1305)<br/>4. Render + Fire Notification<br/>5. Send Signed ACK back"]
+    end
+
+    A_ENC -- "BLE GATT (517B MTU)<br/>Opaque Ciphertext, TTL=7" --> B_VER
+    B_VER -- "BLE GATT (517B MTU)<br/>Opaque Ciphertext, TTL=6" --> C_DEC
+```
 
 ---
 
-## 2. Rust Core (`core/` — `meshchat-core`)
+## 2. Complete Repository & Dependency Map
 
-### 2.1 `core/src/lib.rs` & `core/src/error.rs`
-- `core/src/lib.rs` exports modules `crypto`, `dedup`, `error`, `identity`, `packet`, `peer`, `routing`, `scheduler`, `storage`, and re-exports core types (`CoreError`, `DeviceId`, `DeviceIdentity`, `IdentitySecretBundle`, `PublicIdentity`, `BROADCAST_ID`, `MeshPacket`, `MessageId`, `PacketType`, `DEFAULT_TTL`, `MESH_VERSION`, `MeshConfig`, `MeshEvent`, `MeshNode`).
-- `core/src/error.rs` defines `CoreError` using `thiserror::Error`, covering:
-  - Wire parsing errors: `InvalidMagic`, `UnsupportedVersion`, `UnknownPacketType`, `MalformedPacket`, `PayloadTooLarge`
-  - Cryptographic errors: `InvalidKey`, `InvalidSignature`, `DecryptionFailed`, `EncryptionFailed`, `NonceExhausted`, `ReplayDetected`, `IdentityMismatch`
-  - Mesh/storage errors: `UnknownPeer`, `Storage`
+### 2.1 File Inventory
 
-### 2.2 `core/src/identity/mod.rs`
-Implements self-certifying cryptographic device identities without accounts or phone numbers:
-- **`DeviceId([u8; 8])`**:
-  - `DeviceId::from_ed25519_public(pub_key: &[u8; 32]) -> DeviceId`: computes `SHA-256("MeshChat-DeviceId-v1" || ed25519_public)[..8]`.
-  - `BROADCAST_ID = DeviceId([0xFF; 8])`.
-  - `is_broadcast()`, `as_bytes()`, `to_hex()`.
-- **`PublicIdentity`**:
-  - Fields: `device_id`, `ed25519_public: [u8; 32]`, `x25519_public: [u8; 32]`, `display_name: String` (max 32 bytes).
-  - `verify_self_consistency()`: validates `device_id == DeviceId::from_ed25519_public(&ed25519_public)` and checks curve point validity via `VerifyingKey::from_bytes`.
-  - `to_wire_bytes()` / `from_wire_bytes()`: compact binary encoding `[ed25519_pub(32) || x25519_pub(32) || name_len(1) || name_utf8(0..=32)]`.
-- **`IdentitySecretBundle`**:
-  - Derives `Zeroize` + `ZeroizeOnDrop` so private key bytes are wiped from RAM on drop. Never transmitted over the network; used only for local encrypted storage.
-- **`DeviceIdentity`**:
-  - `generate(display_name)`: generates fresh Ed25519 `SigningKey` + X25519 `StaticSecret` using `OsRng`.
-  - `from_secret_bundle(&bundle)` / `export_secret_bundle()`.
-  - `public_identity()`, `device_id()`, `signing_key()`, `x25519_secret()`, `display_name()`.
+| Path | Language | Purpose |
+|---|---|---|
+| `Cargo.toml` | TOML | Rust workspace manifest (`members = ["core", "ffi"]`) + pinned crypto deps |
+| `core/Cargo.toml` | TOML | `meshchat-core` crate manifest |
+| `core/src/lib.rs` | Rust | Core crate root and public re-exports |
+| `core/src/error.rs` | Rust | `CoreError` enum (wire, crypto, replay, peer, storage errors) |
+| `core/src/identity/mod.rs` | Rust | `DeviceId`, `PublicIdentity`, `IdentitySecretBundle`, `DeviceIdentity` |
+| `core/src/crypto/mod.rs` | Rust | `SessionKeys`, `NonceGenerator`, AEAD, Ed25519, group keys, `ReplayWindow` |
+| `core/src/packet/mod.rs` | Rust | `MeshPacket` v2 binary codec, AAD builder, Ed25519 signing/verification |
+| `core/src/dedup/mod.rs` | Rust | Bounded LRU `DedupCache` keyed by `(DeviceId, MessageId)` |
+| `core/src/peer/mod.rs` | Rust | `PeerRecord` & `PeerTable` with inactivity expiration |
+| `core/src/scheduler/mod.rs` | Rust | `TxPriority`, `BackoffConfig`, `TxScheduler` |
+| `core/src/storage/mod.rs` | Rust | `PendingMessage`, `StorageBackend`, `InMemoryStorage`, `FileStorage` |
+| `core/src/routing/mod.rs` | Rust | `MeshConfig`, `MeshEvent`, `MeshNode` (routing + store-and-forward) |
+| `core/tests/mesh_integration.rs` | Rust | 5 multi-hop, loop, replay, store-and-forward, and group tests |
+| `core/tests/security_and_perf.rs` | Rust | 250+ packet fuzz tests, 5-node ring loop test, 200 KB latency benchmark |
+| `ffi/Cargo.toml` | TOML | `meshchat-ffi` UniFFI 0.28 `cdylib`/`staticlib` + `uniffi-bindgen` binary |
+| `ffi/src/lib.rs` | Rust | Thread-safe `MeshEngine`, `MediaKindFfi`, `PeerInfoFfi`, `MeshEventFfi` |
+| `ffi/src/bin/uniffi-bindgen.rs` | Rust | CLI entry point generating Kotlin bindings from `libmeshchat_ffi.so` |
+| `ffi/tests/ffi_interop.rs` | Rust | 3-phone multi-hop E2E encrypted Text + 64 KB Image + 32 KB Voice test |
+| `android/app/build.gradle.kts` | Kotlin DSL | Android SDK 35, Compose BOM, JNA `5.15.0@aar`, ZXing `3.5.3`, ABI filters |
+| `android/app/src/main/AndroidManifest.xml` | XML | Bluetooth-only permissions (zero Internet/Wi-Fi), `adjustResize`, Service |
+| `android/app/src/main/java/com/meshchat/MainActivity.kt` | Kotlin | Edge-to-edge Activity, `ON_RESUME` BT auto-prompts, `BackHandler`, Navigation |
+| `android/app/src/main/java/com/meshchat/bluetooth/BluetoothMeshEngine.kt` | Kotlin | Dual-role BLE GATT Server + Client, 517 MTU, chunk framing & reassembly |
+| `android/app/src/main/java/com/meshchat/service/MeshForegroundService.kt` | Kotlin | Persistent `connectedDevice` Foreground Service keeping relay active |
+| `android/app/src/main/java/com/meshchat/security/KeystoreIdentityStore.kt` | Kotlin | Hardware-backed Android Keystore `AES-256-GCM` secret bundle wrapper |
+| `android/app/src/main/java/com/meshchat/media/MediaHelpers.kt` | Kotlin | `ImageCompressor` (JPEG ≤ 80 KB) & `VoiceNoteManager` (AAC/M4A) |
+| `android/app/src/main/java/com/meshchat/media/ProfileQrAndNotifier.kt` | Kotlin | `QrCodeGenerator` (ZXing) & `MessageNotifier` (`IMPORTANCE_HIGH`) |
+| `android/app/src/main/java/com/meshchat/ui/state/MeshViewModel.kt` | Kotlin | MVVM state holder, 40ms TX pump, 8s sync, profile & media handlers |
+| `android/app/src/main/java/com/meshchat/ui/screens/SimpleMeshScreens.kt` | Kotlin | WhatsApp-style Chats, Nearby, ChatThread, Settings + QR modal |
+| `android/app/src/main/java/com/meshchat/ui/theme/Theme.kt` | Kotlin | WhatsApp dark mode Material 3 color palette |
+| `android/app/src/main/java/uniffi/meshchat_ffi/meshchat_ffi.kt` | Kotlin | Auto-generated UniFFI JNA bindings |
+| `android/app/src/main/jniLibs/{arm64-v8a,x86_64}/libmeshchat_ffi.so` | ELF | Stripped release Rust native libraries (`733 KB` / `848 KB`) |
+| `android/app/src/main/res/{drawable,mipmap-anydpi-v26}/*` | XML | Adaptive vector launcher icon (`ic_launcher`, `ic_launcher_round`) |
 
-### 2.3 `core/src/crypto/mod.rs`
-Implements all cryptographic operations exclusively via audited Rust crates:
-- **`SessionKeys`** (`ZeroizeOnDrop`):
-  - `SessionKeys::derive(local: &DeviceIdentity, peer: &PublicIdentity) -> Result<SessionKeys, CoreError>`:
-    1. Verifies `peer.verify_self_consistency()`.
-    2. Computes X25519 ECDH shared secret: `local.x25519_secret().diffie_hellman(&peer.x25519_key())`.
-    3. Canonical salt: `min(local_id, peer_id) || max(local_id, peer_id)`.
-    4. Expands two independent 32-byte ChaCha20-Poly1305 keys via HKDF-SHA256:
-       - `tx_key = HKDF-Expand("MeshChat-v1-aead:" || local_id || peer_id)`
-       - `rx_key = HKDF-Expand("MeshChat-v1-aead:" || peer_id || local_id)`
-    - Guarantees `alice.tx_key == bob.rx_key`, `alice.rx_key == bob.tx_key`, and `tx_key != rx_key` (immune to reflection attacks).
-- **`NonceGenerator`**:
-  - Generates 12-byte (96-bit) AEAD nonces as `[csprng_prefix(4) || monotonic_counter_be(8)]`.
-  - Returns `CoreError::NonceExhausted` if `counter == u64::MAX`, preventing nonce reuse mathematically.
-- **`encrypt_aead` / `decrypt_aead`**:
-  - Wraps `chacha20poly1305::ChaCha20Poly1305` with Associated Data (`aad`) and 16-byte Poly1305 authentication tag.
-- **`sign_bytes` / `verify_signature`**:
-  - Wraps `ed25519_dalek::SigningKey::sign` and `VerifyingKey::verify`.
-- **`derive_group_key(group_id, shared_secret)`**:
-  - HKDF-SHA256 symmetric key derivation for group channels.
-- **`ReplayWindow`**:
-  - 64-slot sliding bitmap (`highest_seq: u32`, `bitmap: u64`).
-  - Rejects `seq == 0`, duplicate `seq`, and any `seq` older than `highest_seq - 63`, while accepting out-of-order multi-hop packet arrival within the 64-packet window.
+### 2.2 Core Dependencies
 
-### 2.4 `core/src/packet/mod.rs`
-Defines the compact versioned binary wire format (`MESH_VERSION = 2`, `MESH_HEADER_LEN = 50`, `MAX_MESH_PAYLOAD_BYTES = 512 * 1024`):
-
-| Byte Offset | Length | Field | Notes |
+| Ecosystem | Library | Version | Role |
 |---|---|---|---|
-| `0..2` | 2 B | `magic` | `0x4D 0x4D` (`"MM"`) |
-| `2` | 1 B | `version` | `0x02` |
-| `3` | 1 B | `packet_type` | `1`=Announce, `2`=DirectMessage, `3`=GroupMessage, `4`=Ack, `5`=KeyExchange |
-| `4` | 1 B | `ttl` | Mutable per hop; **excluded** from AAD & Ed25519 signature |
-| `5` | 1 B | `flags` | `0x01` = `FLAG_ENCRYPTED` |
-| `6..14` | 8 B | `sender_id` | Self-certifying `DeviceId` |
-| `14..22` | 8 B | `dest_id` | Target `DeviceId` or `BROADCAST_ID` |
-| `22..30` | 8 B | `message_id` | Random 64-bit `MessageId` |
-| `30..34` | 4 B | `seq_num` | Per-peer monotonic `u32` (big-endian) |
-| `34..46` | 12 B | `nonce` | ChaCha20-Poly1305 AEAD nonce |
-| `46..50` | 4 B | `payload_len` | `u32` big-endian (`0..=524288`) |
-| `50..50+N` | `N` B | `payload` | Ciphertext + 16-byte Poly1305 tag (or signed control payload) |
-| `50+N..114+N` | 64 B | `signature` | Ed25519 signature over `associated_data() \|\| payload_len_be(4) \|\| payload` |
-
-- **Why `ttl` is excluded from AAD and Signature:** Intermediate phones decrement `ttl` before forwarding. Excluding `ttl` from AAD and signature allows every hop to verify the originator's signature intact while bounding hop count cleanly.
-- Methods: `associated_data()`, `signing_bytes()`, `sign(&DeviceIdentity)`, `verify_signature(&[u8; 32])`, `to_bytes()`, `from_bytes(&[u8])`.
-
-### 2.5 `core/src/dedup/mod.rs`
-- **`DedupCache`**: Bounded LRU cache keyed by `(DeviceId, MessageId)` (default capacity 2,048).
-- `check_and_insert(sender_id, message_id) -> bool`: returns `true` if already seen (and refreshes recency), `false` if new (evicting least-recently-used key when full). Prevents infinite forwarding loops across mesh cycles.
-
-### 2.6 `core/src/peer/mod.rs`
-- **`PeerRecord`**: stores `identity: PublicIdentity`, `last_seen_ms: u64`, `last_snr_db: Option<f32>`, `hop_count: u8`.
-- **`PeerTable`**: `upsert()`, `get()`, `list()`, `expire_inactive(now_ms)` (default 5-minute timeout).
-
-### 2.7 `core/src/scheduler/mod.rs`
-- **`TxPriority`**: `Ack (5) > DirectMessage (4) > GroupMessage (3) > Announce (2) > Forward (1)`.
-- **`BackoffConfig`**: randomized jitter ranges (`min/max_forward_backoff_ms`, `min/max_ack_backoff_ms`) to avoid simultaneous relay collisions.
-- **`TxScheduler`**: `enqueue_immediate()`, `enqueue_forward()`, `enqueue_ack()`, `pop_ready(now_ms)`, `next_ready_ms()`.
-
-### 2.8 `core/src/storage/mod.rs`
-- **`PendingMessage`**: holds undelivered outbound messages for store-and-forward.
-- **`StorageBackend` trait**: `save/load_identity`, `save/load_peers`, `save/load_pending`.
-- Implementations: `InMemoryStorage` (tests/ephemeral) and `FileStorage` (atomic write-then-rename JSON files).
-
-### 2.9 `core/src/routing/mod.rs`
-- **`MeshNode`**: orchestrates the full mesh state machine:
-  - `announce(now_ms)`: builds & signs `PacketType::Announce`, records in `DedupCache`, queues for broadcast.
-  - `send_direct_message(dest_id, plaintext, now_ms)`: if peer is known, encrypts with `SessionKeys::tx_key`, signs with Ed25519, queues TX, and tracks in `store_and_forward` until ACKed; if peer is unknown/offline, holds in `store_and_forward` and transmits automatically when the peer announces.
-  - `send_group_message(group_id, plaintext, now_ms)`: encrypts with group key and signs.
-  - `on_receive_packet(pkt, now_ms, snr_db) -> Result<Vec<MeshEvent>, CoreError>`:
-    1. Drops self-echo (`pkt.sender_id == self.id`).
-    2. Drops duplicates via `DedupCache`.
-    3. Authenticates Ed25519 signature BEFORE processing or forwarding (self-certifying check for `Announce`, `PeerTable` lookup for all other types).
-    4. Delivers locally (`PeerDiscovered` + store-and-forward flush; `DirectMessageReceived` with `ReplayWindow` check + AEAD decryption + automatic signed `Ack`; `MessageAcknowledged` clearing `store_and_forward`).
-    5. Multi-hop forwarding: if `pkt.ttl > 1` and packet is broadcast or addressed to another peer, decrements `ttl -= 1` and schedules via `TxScheduler::enqueue_forward`.
-
-### 2.10 Rust Test Suites (`core/tests/`)
-- `core/tests/mesh_integration.rs`: 3-node multi-hop discovery/DM/ACK, triangle loop prevention & `TTL=1` drop, forged signature & replay rejection, store-and-forward late delivery, and encrypted group isolation.
-- `core/tests/security_and_perf.rs`: 250+ randomized malformed/truncated/mutated binary packet fuzz tests, 5-node ring loop stress test, and 200 KB encrypted image wire latency benchmark.
+| Rust | `chacha20poly1305` | `0.10` | Authenticated encryption (AEAD) |
+| Rust | `ed25519-dalek` | `2.1` | Ed25519 digital signatures |
+| Rust | `x25519-dalek` | `2.0` | X25519 Diffie-Hellman key agreement |
+| Rust | `hkdf` + `sha2` | `0.12` / `0.10` | HKDF-SHA256 directional key derivation & DeviceId hashing |
+| Rust | `zeroize` | `1.8` | Automatic RAM zeroing of secret keys on drop |
+| Rust | `uniffi` | `0.28` | Rust-to-Kotlin FFI scaffolding & codegen |
+| Android | Jetpack Compose BOM | `2024.10.01` | Declarative Material 3 UI |
+| Android | `net.java.dev.jna:jna` | `5.15.0@aar` | Native `.so` loader for UniFFI Kotlin bindings |
+| Android | `com.google.zxing:core` | `3.5.3` | Pure-Java QR code bitmap generation |
 
 ---
 
-## 3. UniFFI Bridge (`ffi/` — `meshchat-ffi`)
+## 3. Binary Wire Protocol Specification (`MeshPacket v2`)
 
-### `ffi/src/lib.rs` & `ffi/src/bin/uniffi-bindgen.rs`
-Exposes `meshchat-core` to Kotlin via `uniffi 0.28` proc-macros:
-- **`MediaKindFfi`**: `Text` (`0x01`), `Image` (`0x02`), `VoiceNote` (`0x03`) — 1-byte media envelope prepended **inside** the ChaCha20-Poly1305 encrypted plaintext (`wrap_media` / `unwrap_media`).
-- **`MeshEngine` (`#[derive(uniffi::Object)]`)**: `Mutex<MeshNode>` configured with `default_ttl = 7` and low-latency Bluetooth backoff (`20–80 ms` forward, `10–40 ms` ACK).
-  - Constructors: `new_random(display_name)`, `from_secret_json(secret_json)`.
-  - Methods: `export_secret_json()`, `device_id_hex()`, `display_name()`, `ed25519_public_hex()`, `announce(now_ms)`, `join_group()`, `send_direct_media()`, `send_group_media()`, `poll_tx_packet(now_ms)`, `on_rx_packet(packet_bytes, now_ms)`, `list_peers(now_ms)`.
-- **`ffi/tests/ffi_interop.rs`**: 3-phone multi-hop test (`Alice → Bob relay [verified cannot decrypt!] → Charlie`) transferring Text, 64 KB Image, and 32 KB Voice Note.
-- Generated Kotlin bindings live at `android/app/src/main/java/uniffi/meshchat_ffi/meshchat_ffi.kt`.
+Defined in `core/src/packet/mod.rs`. All multi-byte integers are **big-endian (network byte order)**. Maximum payload size is **`524,288` bytes (512 KiB)** so encrypted photos and voice notes transmit in a single authenticated packet.
+
+### 3.1 Byte-Exact Wire Layout
+
+| Offset | Size | Field | Type | Description |
+|---|---|---|---|---|
+| `0..2` | 2 B | `magic` | `[u8; 2]` | Constant `0x4D 0x4D` (`"MM"`) |
+| `2` | 1 B | `version` | `u8` | Protocol version (`0x02`) |
+| `3` | 1 B | `packet_type` | `u8` | `0x01` Announce • `0x02` DirectMessage • `0x03` GroupMessage • `0x04` Ack • `0x05` KeyExchange |
+| `4` | 1 B | `ttl` | `u8` | Remaining hop budget (starts at `7`, decremented per relay, dropped at `1` after local delivery) |
+| `5` | 1 B | `flags` | `u8` | Bit 0 (`0x01`): `FLAG_ENCRYPTED` (payload ends with 16-byte Poly1305 tag) |
+| `6..14` | 8 B | `sender_id` | `DeviceId` | `SHA-256("MeshChat-DeviceId-v1" \|\| ed25519_pub)[..8]` |
+| `14..22` | 8 B | `dest_id` | `DeviceId` | Recipient `DeviceId` or `0xFFFFFFFFFFFFFFFF` (`BROADCAST_ID`) |
+| `22..30` | 8 B | `message_id` | `MessageId` | CSPRNG 64-bit random identifier (LRU dedup key with `sender_id`) |
+| `30..34` | 4 B | `seq_num` | `u32` | Per-peer strictly increasing sequence number (64-slot replay window) |
+| `34..46` | 12 B | `nonce` | `[u8; 12]` | ChaCha20-Poly1305 AEAD nonce (`[4B CSPRNG prefix \|\| 8B monotonic counter]`) |
+| `46..50` | 4 B | `payload_len` | `u32` | Payload length `N` (`0..=524288`) |
+| `50..50+N` | `N` B | `payload` | `Vec<u8>` | Encrypted `ciphertext \|\| poly1305_tag(16)` or signed `Announce`/`Ack` payload |
+| `50+N..114+N` | 64 B | `signature` | `[u8; 64]` | Ed25519 signature by `sender_id` |
+
+### 3.2 Cryptographic Authentication Scope (TTL Exclusion Design)
+
+A critical multi-hop design invariant is that **`ttl` MUST be mutable at each relay hop without breaking end-to-end cryptographic verification**.
+
+```mermaid
+flowchart LR
+    subgraph IMMUT["Immutable Header (47 Bytes = AEAD AAD)"]
+        F1["magic (2B)"]
+        F2["version (1B)"]
+        F3["packet_type (1B)"]
+        F4["flags (1B)"]
+        F5["sender_id (8B)"]
+        F6["dest_id (8B)"]
+        F7["message_id (8B)"]
+        F8["seq_num (4B)"]
+        F9["nonce (12B)"]
+    end
+
+    subgraph MUT["Mutable Per Hop (Excluded from AAD & Sig)"]
+        M1["ttl (1B) — Decremented by every relay"]
+    end
+
+    subgraph BODY["Authenticated Body"]
+        B1["payload_len (4B)"]
+        B2["payload (N bytes = ciphertext + 16B Poly1305 tag)"]
+    end
+
+    subgraph SIG["Originator Proof"]
+        S1["Ed25519 Signature (64B)"]
+    end
+
+    IMMUT --> S1
+    BODY --> S1
+    IMMUT -. "Passed as AEAD AAD" .-> B2
+```
+
+### 3.3 Inner Encrypted Media Envelope (`ffi/src/lib.rs`)
+
+Inside the decrypted plaintext of `DirectMessage` packets, `meshchat-ffi` prepends a 1-byte media discriminator so relay nodes cannot distinguish text, photos, or voice notes:
+
+| Byte 0 (`tag`) | Enum Variant | Payload Format (`bytes[1..]`) |
+|---|---|---|
+| `0x01` | `MediaKindFfi::Text` | UTF-8 encoded text string |
+| `0x02` | `MediaKindFfi::Image` | Compressed JPEG image bytes (`≤ 80 KB`) |
+| `0x03` | `MediaKindFfi::VoiceNote` | AAC/M4A audio bytes (`16 kHz / 24 kbps`) |
 
 ---
 
-## 4. Android Application (`android/`)
+## 4. Cryptographic Architecture & Key Lifecycle
 
-### 4.1 Manifest, Gradle & ProGuard
-- **`android/app/src/main/AndroidManifest.xml`**:
-  - Permissions: `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, `BLUETOOTH`/`BLUETOOTH_ADMIN`/`ACCESS_FINE_LOCATION` (API ≤ 30), `RECORD_AUDIO` (voice notes only), `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS`.
-  - **Zero `INTERNET` or Wi-Fi permissions.**
-  - `MainActivity` uses `android:windowSoftInputMode="adjustResize"` and `launchMode="singleTop"`.
-  - Registers `MeshForegroundService` with `foregroundServiceType="connectedDevice"`.
-- **`android/app/build.gradle.kts`**:
-  - `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`, `ndk { abiFilters += listOf("arm64-v8a", "x86_64") }`.
-  - Dependencies: Jetpack Compose BOM `2024.10.01`, Material 3, Material Icons Extended, Lifecycle ViewModel Compose, Coroutines, JNA `5.15.0@aar` (for UniFFI), ZXing Core `3.5.3` (QR code generation).
-- **`android/app/proguard-rules.pro`**: keeps `com.sun.jna.**` and `uniffi.meshchat_ffi.**`.
+### 4.1 Identity Generation, Key Agreement & Directional Key Derivation
 
-### 4.2 `BluetoothMeshEngine.kt` (BLE GATT Dual-Role Mesh)
+```mermaid
+flowchart TD
+    RNG["OS CSPRNG (OsRng)"]
+    ED["Ed25519 SigningKey (32B priv / 32B pub)"]
+    X["X25519 StaticSecret (32B priv / 32B pub)"]
+    ID["DeviceId = SHA-256('MeshChat-DeviceId-v1' || ed25519_pub)[0..8]"]
+    KS["Android Keystore AES-256-GCM<br/>(Wraps IdentitySecretBundle JSON at rest)"]
+
+    RNG --> ED
+    RNG --> X
+    ED --> ID
+    ED -. "ZeroizeOnDrop" .-> KS
+    X -. "ZeroizeOnDrop" .-> KS
+
+    subgraph ECDH["Per-Peer Session Derivation (SessionKeys::derive)"]
+        S1["shared = X25519(local_priv, peer_pub)"]
+        S2["salt = min(local_id, peer_id) || max(local_id, peer_id)"]
+        S3["PRK = HKDF-SHA256-Extract(salt, shared)"]
+        S4["tx_key = HKDF-Expand(PRK, 'MeshChat-v1-aead:' || local_id || peer_id)"]
+        S5["rx_key = HKDF-Expand(PRK, 'MeshChat-v1-aead:' || peer_id || local_id)"]
+        S1 --> S3
+        S2 --> S3
+        S3 --> S4
+        S3 --> S5
+    end
+
+    X --> S1
+    ID --> S2
+```
+
+### 4.2 Nonce Uniqueness & Replay Protection
+
+- **96-bit Nonce Construction (`NonceGenerator`):**
+  ```
+  [ 4-byte CSPRNG session prefix ] || [ 8-byte big-endian monotonic counter (1..u64::MAX-1) ]
+  ```
+  Even if a session transmits billions of packets, a nonce is mathematically guaranteed never to repeat under the same `tx_key`.
+- **64-Slot Sliding `ReplayWindow`:**
+  - Maintains `highest_seq: u32` and a 64-bit `bitmap: u64` per sender.
+  - Bit `0` represents `highest_seq`; bit `k` represents `highest_seq - k`.
+  - If `seq == 0` → `Err(CoreError::ReplayDetected)`.
+  - If `seq > highest_seq` → shift `bitmap` left by `seq - highest_seq`, set bit 0, update `highest_seq`.
+  - If `highest_seq - seq >= 64` or `(bitmap & (1 << diff)) != 0` → `Err(CoreError::ReplayDetected)`.
+  - Otherwise mark bit `diff` and accept (gracefully handles out-of-order multi-hop arrival!).
+
+---
+
+## 5. Multi-Hop Routing, Deduplication & Store-and-Forward
+
+### 5.1 Incoming Packet Processing State Machine (`MeshNode::on_receive_packet`)
+
+```mermaid
+flowchart TD
+    RX["Incoming MeshPacket"] --> SELF{"sender_id == local_id?"}
+    SELF -- "Yes" --> DROP1["Drop (Self-Echo)"]
+    SELF -- "No" --> DEDUP{"DedupCache.check_and_insert<br/>(sender_id, message_id)"}
+    DEDUP -- "Already Seen" --> DROP2["Drop (Loop / Duplicate)"]
+    DEDUP -- "New Packet" --> TYPE{"PacketType?"}
+
+    TYPE -- "Announce" --> ANN_CHK["Parse PublicIdentity<br/>Verify device_id == sender_id<br/>Verify Ed25519 Signature"]
+    ANN_CHK -- "Valid" --> ANN_ACT["Upsert PeerTable<br/>Emit PeerDiscovered<br/>Flush Store-and-Forward for Peer"]
+    ANN_CHK -- "Invalid" --> ERR1["Reject (Never Forward)"]
+
+    TYPE -- "Direct / Group / Ack" --> PEER_CHK["Lookup sender_id in PeerTable<br/>Verify Ed25519 Signature"]
+    PEER_CHK -- "Unknown / Invalid Sig" --> ERR2["Reject (Never Forward)"]
+    PEER_CHK -- "Valid" --> LOCAL{"dest_id == local_id?"}
+
+    LOCAL -- "Yes (DirectMessage)" --> DEC["Check ReplayWindow(seq_num)<br/>Decrypt ChaCha20-Poly1305<br/>Emit DirectMessageReceived<br/>Enqueue Signed ACK"]
+    LOCAL -- "Yes (Ack)" --> ACK_ACT["Remove from store_and_forward<br/>Emit MessageAcknowledged"]
+    LOCAL -- "No" --> FWD_CHK
+
+    ANN_ACT --> FWD_CHK{"ttl > 1 AND<br/>(broadcast OR dest != local)?"}
+    FWD_CHK -- "Yes" --> FWD["Clone Packet, ttl = ttl - 1<br/>TxScheduler.enqueue_forward (20-80ms)<br/>Emit PacketForwarded"]
+    FWD_CHK -- "No" --> DONE["Done"]
+    DEC --> DONE
+    ACK_ACT --> DONE
+    FWD --> DONE
+```
+
+### 5.2 Complete 3-Phone Sequence Diagram (Discovery → Encrypted Photo → ACK)
+
+```mermaid
+sequenceDiagram
+    participant A as Alice (Phone A)
+    participant B as Bob (Relay Phone B)
+    participant C as Charlie (Phone C)
+
+    Note over A,C: Alice and Charlie are OUT of direct Bluetooth range.<br/>Bob is in range of both.
+
+    A->>B: Announce(Alice_pub, TTL=7, Sig_A)
+    Note right of B: Verify Sig_A, add Alice (0 hops)<br/>TTL -> 6, random backoff 20-80ms
+    B->>C: Announce(Alice_pub, TTL=6, Sig_A)
+    Note right of C: Verify Sig_A (still valid!), add Alice (1 hop)
+
+    C->>B: Announce(Charlie_pub, TTL=7, Sig_C)
+    B->>A: Announce(Charlie_pub, TTL=6, Sig_C)
+    Note left of A: Verify Sig_C, add Charlie (1 hop)
+
+    A->>B: DirectMessage(dest=Charlie, Enc_AC(Photo), TTL=7, Sig_A)
+    Note right of B: Verify Sig_A ✓<br/>dest != Bob (CANNOT DECRYPT)<br/>TTL -> 6, relay to neighbors
+    B->>C: DirectMessage(dest=Charlie, Enc_AC(Photo), TTL=6, Sig_A)
+    Note right of C: Verify Sig_A ✓, ReplayWindow ✓<br/>Decrypt with X25519(C,A) ✓<br/>Show Photo + High-Priority Notification
+
+    C->>B: Ack(dest=Alice, msg_id, TTL=7, Sig_C)
+    B->>A: Ack(dest=Alice, msg_id, TTL=6, Sig_C)
+    Note left of A: Mark Delivered (Blue Double-Ticks ✓✓)<br/>Clear from store_and_forward
+```
+
+---
+
+## 6. Rust Core (`meshchat-core`) — Complete API Reference
+
+### 6.1 Core Class & Module Diagram
+
+```mermaid
+classDiagram
+    class MeshNode {
+        -DeviceIdentity identity
+        -MeshConfig config
+        -PeerTable peers
+        -DedupCache dedup
+        -TxScheduler scheduler
+        -HashMap~DeviceId, NonceGenerator~ nonce_generators
+        -HashMap~DeviceId, ReplayWindow~ replay_windows
+        -Vec~PendingMessage~ store_and_forward
+        +announce(now_ms) MessageId
+        +send_direct_message(dest, plaintext, now_ms) Result~MessageId~
+        +on_receive_packet(pkt, now_ms, snr) Result~Vec~MeshEvent~~
+        +pop_next_tx(now_ms) Option~ScheduledTx~
+        +expire_peers(now_ms) Vec~DeviceId~
+    }
+
+    class DeviceIdentity {
+        -DeviceId device_id
+        -SigningKey signing_key
+        -StaticSecret x25519_secret
+        -String display_name
+        +generate(name) DeviceIdentity
+        +from_secret_bundle(bundle) DeviceIdentity
+        +export_secret_bundle() IdentitySecretBundle
+        +public_identity() PublicIdentity
+    }
+
+    class MeshPacket {
+        +u8 version
+        +PacketType packet_type
+        +u8 ttl
+        +u8 flags
+        +DeviceId sender_id
+        +DeviceId dest_id
+        +MessageId message_id
+        +u32 seq_num
+        +[u8; 12] nonce
+        +Vec~u8~ payload
+        +[u8; 64] signature
+        +associated_data() Vec~u8~
+        +signing_bytes() Vec~u8~
+        +sign(identity)
+        +verify_signature(pub_key) Result
+        +to_bytes() Result~Vec~u8~~
+        +from_bytes(bytes) Result~MeshPacket~
+    }
+
+    class SessionKeys {
+        +[u8; 32] tx_key
+        +[u8; 32] rx_key
+        +derive(local, peer) Result~SessionKeys~
+    }
+
+    class DedupCache {
+        -usize capacity
+        +check_and_insert(sender, msg_id) bool
+        +contains(sender, msg_id) bool
+    }
+
+    class TxScheduler {
+        -Vec~ScheduledTx~ queue
+        -BackoffConfig backoff
+        +enqueue_immediate(pkt, prio, now_ms)
+        +enqueue_forward(pkt, now_ms)
+        +enqueue_ack(pkt, now_ms)
+        +pop_ready(now_ms) Option~ScheduledTx~
+    }
+
+    MeshNode *-- DeviceIdentity
+    MeshNode *-- DedupCache
+    MeshNode *-- TxScheduler
+    MeshNode ..> MeshPacket : serializes / verifies
+    MeshNode ..> SessionKeys : derives per peer
+```
+
+### 6.2 Module-by-Module Function Summary
+
+- **`core/src/dedup/mod.rs`**: `DedupCache::new(capacity)`, `check_and_insert(sender, msg_id)`, `contains()`, `len()`, `is_empty()`, `clear()`, internal `compact_if_needed()` keeping deque memory bounded at `<= 4 * capacity`.
+- **`core/src/peer/mod.rs`**: `PeerTable::new(timeout_ms)`, `upsert(identity, now_ms, snr_db, hop_count) -> bool`, `get(&DeviceId)`, `list()`, `expire_inactive(now_ms) -> Vec<DeviceId>`.
+- **`core/src/scheduler/mod.rs`**: Priority order `Ack (5) > DirectMessage (4) > GroupMessage (3) > Announce (2) > Forward (1)`. When queue reaches `max_queue_len` (128), drops the lowest-priority oldest entry rather than failing.
+- **`core/src/storage/mod.rs`**: `StorageBackend` trait with `InMemoryStorage` and atomic write-then-rename `FileStorage`.
+
+---
+
+## 7. UniFFI Cross-Language Bridge (`meshchat-ffi`)
+
+`ffi/src/lib.rs` wraps `MeshNode` in a thread-safe `Mutex<MeshNode>` exposed to Kotlin via UniFFI 0.28 proc-macros (`#[derive(uniffi::Object)]`, `#[uniffi::export]`).
+
+| Kotlin Function (Generated in `meshchat_ffi.kt`) | Rust Implementation | Return Type |
+|---|---|---|
+| `MeshEngine.newRandom(displayName)` | `MeshEngine::new_random` | `MeshEngine` |
+| `MeshEngine.fromSecretJson(secretJson)` | `MeshEngine::from_secret_json` | `MeshEngine` |
+| `engine.exportSecretJson()` | `MeshEngine::export_secret_json` | `String` |
+| `engine.deviceIdHex()` | `MeshEngine::device_id_hex` | `String` (16 hex) |
+| `engine.displayName()` | `MeshEngine::display_name` | `String` |
+| `engine.ed25519PublicHex()` | `MeshEngine::ed25519_public_hex` | `String` (64 hex) |
+| `engine.announce(nowMs)` | `MeshEngine::announce` | `String` (`MessageId` hex) |
+| `engine.sendDirectMedia(destHex, kind, data, nowMs)` | `MeshEngine::send_direct_media` | `String` (`MessageId` hex) |
+| `engine.pollTxPacket(nowMs)` | `MeshEngine::poll_tx_packet` | `ByteArray?` |
+| `engine.onRxPacket(packetBytes, nowMs)` | `MeshEngine::on_rx_packet` | `List<MeshEventFfi>` |
+| `engine.listPeers(nowMs)` | `MeshEngine::list_peers` | `List<PeerInfoFfi>` |
+
+---
+
+## 8. Android BLE GATT Dual-Role Mesh Transport
+
 Location: `android/app/src/main/java/com/meshchat/bluetooth/BluetoothMeshEngine.kt`
-- **UUIDs:**
-  - Service: `7d2e4c10-9a8b-4f3c-b5d1-6e0f2a3b4c5d`
-  - RX Characteristic (`WRITE | WRITE_NO_RESPONSE`): `7d2e4c11-9a8b-4f3c-b5d1-6e0f2a3b4c5d`
-  - TX Characteristic (`NOTIFY` + CCCD `0x2902`): `7d2e4c12-9a8b-4f3c-b5d1-6e0f2a3b4c5d`
-- **Dual-Role Operation:**
-  - Runs `BluetoothGattServer` + `BluetoothLeAdvertiser` (`ADVERTISE_MODE_LOW_LATENCY`, connectable) **simultaneously** with `BluetoothLeScanner` (`SCAN_MODE_LOW_LATENCY`, filtered by `MESH_SERVICE_UUID`) + `device.connectGatt(..., TRANSPORT_LE)`.
-  - Avoids the classic Android BLE RPA vs Classic RFCOMM MAC mismatch bug completely — works with zero pairing dialogs.
-- **MTU & Chunking (`sliceIntoFrames` / `PacketAssembler`):**
-  - Requests `MTU = 517` upon GATT connect (up to 500-byte payload chunks).
-  - Frame format: Start frame `[0x01, total_len_be(4), payload...]`; Continuation frames `[0x02, payload...]`.
-  - 6 ms inter-chunk pacing supports reliable transfer of up to 512 KB encrypted images & voice notes.
-  - Watchdog restarts BLE scan every 15s if 0 neighbors are connected.
 
-### 4.3 `MeshForegroundService.kt`
-Location: `android/app/src/main/java/com/meshchat/service/MeshForegroundService.kt`
-- Started automatically when Bluetooth mesh starts.
-- Displays a persistent tap-to-open notification (`"MeshChat Node Active — Bluetooth multi-hop relay running • E2E encrypted"`) under `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` so Android keeps the relay node alive in background.
+### 8.1 Why Pure BLE GATT (and NOT Classic RFCOMM over BLE Scan)?
+Android randomizes each phone's BLE MAC address via **Resolvable Private Addresses (RPA)** for privacy. Passing a BLE-scanned `BluetoothDevice` (holding an RPA) into Classic `createInsecureRfcommSocketToServiceRecord` fails on Android because Classic RFCOMM expects the hardware BD_ADDR, not the BLE RPA. By running **pure BLE GATT Server + BLE GATT Client (`BluetoothDevice.TRANSPORT_LE`)**, connections succeed directly against the BLE RPA with **zero pairing dialogs**.
 
-### 4.4 `KeystoreIdentityStore.kt`
-Location: `android/app/src/main/java/com/meshchat/security/KeystoreIdentityStore.kt`
-- Wraps the Rust `IdentitySecretBundle` JSON at rest using a hardware-backed Android Keystore `AES-256-GCM` master key (`meshchat_identity_master_key_v1`), storing Base64 ciphertext + IV in private `SharedPreferences`.
+### 8.2 BLE GATT UUIDs & Characteristics
 
-### 4.5 `MediaHelpers.kt` & `ProfileQrAndNotifier.kt`
-- **`ImageCompressor`** (`MediaHelpers.kt`): decodes gallery `Uri`, scales to max 720px, and iteratively compresses JPEG to `<= 80 KB` for fast BLE mesh delivery.
-- **`VoiceNoteManager`** (`MediaHelpers.kt`): records compact 16 kHz / 24 kbps AAC/M4A voice notes via `MediaRecorder` and plays decrypted voice-note bytes via `MediaPlayer`.
-- **`QrCodeGenerator`** (`ProfileQrAndNotifier.kt`): generates 560×560 high-contrast QR `Bitmap` using ZXing `QRCodeWriter`.
-- **`MessageNotifier`** (`ProfileQrAndNotifier.kt`): creates high-priority notification channel `meshchat_incoming_messages` (`IMPORTANCE_HIGH`, vibration enabled) and posts tap-to-open notifications for incoming texts, photos, and voice notes.
+| Role | UUID | Properties / Permissions |
+|---|---|---|
+| Primary Mesh Service | `7d2e4c10-9a8b-4f3c-b5d1-6e0f2a3b4c5d` | `SERVICE_TYPE_PRIMARY` |
+| `CHAR_RX_UUID` (Client → Server) | `7d2e4c11-9a8b-4f3c-b5d1-6e0f2a3b4c5d` | `PROPERTY_WRITE \| PROPERTY_WRITE_NO_RESPONSE` |
+| `CHAR_TX_UUID` (Server → Client) | `7d2e4c12-9a8b-4f3c-b5d1-6e0f2a3b4c5d` | `PROPERTY_NOTIFY` + CCCD (`00002902-...`) |
 
-### 4.6 `MeshViewModel.kt`
-Location: `android/app/src/main/java/com/meshchat/ui/state/MeshViewModel.kt`
-- Holds reactive `StateFlow<MeshUiState>` (identity, bio, profile photo bytes, BLE link/relay counts, peer list, chat messages, voice recording state, status/error text).
-- Manages `MeshEngine` lifecycle, 40 ms Bluetooth TX pump, 8-second periodic re-announce when neighbors are connected (for rapid multi-hop discovery behind relay nodes), profile editing (`updateProfile`, `updateProfilePhoto`), media sending (`sendText`, `sendImageUri`, `toggleVoiceRecording`, `playVoiceNote`), incoming notifications, and `resetIdentity()`.
+### 8.3 BLE Connection & Transfer Sequence
 
-### 4.7 `MainActivity.kt`, `SimpleMeshScreens.kt` & `Theme.kt`
-- **`Theme.kt`**: WhatsApp-inspired dark color scheme (`#0B141A` canvas, `#1F2C34` top bar/cards, `#005C4B` outgoing bubbles, `#202C33` incoming bubbles, `#00A884` emerald accent, `#53BDEB` blue double-ticks).
-- **`MainActivity.kt`**:
-  - Edge-to-edge dark system bars (`enableEdgeToEdge`).
-  - `ON_RESUME` lifecycle observer + `ACTION_STATE_CHANGED` `BroadcastReceiver` automatically prompting for Bluetooth permissions and `BluetoothAdapter.ACTION_REQUEST_ENABLE` every time the app opens or resumes.
-  - `BackHandler` intercepting system Back so pressing Back inside a chat returns to **Chats** instead of exiting.
-- **`SimpleMeshScreens.kt`**:
-  - `WelcomeSetupScreen`: 1-step name entry + permission/Bluetooth check.
-  - `ChatsTab`: WhatsApp-style pill search bar, circular avatars, last message previews (`📷 Photo` / `🎤 Voice note` / text), `HH:mm` timestamps, single/double delivery ticks.
-  - `NearbyTab`: live BLE mesh status card (direct links + relayed packets), refresh button, discovered direct & multi-hop peers.
-  - `ChatThreadScreen`: pinned top bar, subtle dot-grid wallpaper canvas, E2E lock notice pill, inline photo & playable voice-note bubbles, scoped `.imePadding()` bottom composer pill with inline camera button and circular Mic/Send/Stop FAB.
-  - `SimpleSettingsTab`: editable Display Name, Bio/About, tappable Profile Picture picker, **Share Profile QR** modal dialog, Background Mesh Relay toggle, and **Clear Identity & Reset Keys** button.
+```mermaid
+sequenceDiagram
+    participant P1 as Phone 1 (GATT Server + Advertiser)
+    participant P2 as Phone 2 (GATT Client + Scanner)
 
-### 4.8 Adaptive Vector / SVG App Icon
-- `android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` & `ic_launcher_round.xml`
-- `android/app/src/main/res/drawable/ic_launcher_background.xml` & `ic_launcher_foreground.xml`
-- Source SVG: `android/app/src/main/assets/meshchat_icon.svg`
+    P1->>P2: BLE Advertisement (Service UUID 7d2e4c10-...)
+    P2->>P1: connectGatt(TRANSPORT_LE, autoConnect=false)
+    P1-->>P2: STATE_CONNECTED
+    P2->>P1: requestMtu(517)
+    P1-->>P2: onMtuChanged(mtu=517 -> chunkSize=500B)
+    P2->>P1: discoverServices()
+    P1-->>P2: onServicesDiscovered (Service + CHAR_RX + CHAR_TX)
+    P2->>P1: writeDescriptor(CCCD, ENABLE_NOTIFICATION_VALUE)
+    P1-->>P2: onDescriptorWriteRequest (Subscribed!)
+    Note over P1,P2: Both sides trigger onNewLinkCb() -> immediate signed Announce!
+    P2->>P1: writeCharacteristic(CHAR_RX, [0x01, len(4B), chunk0...])
+    P2->>P1: writeCharacteristic(CHAR_RX, [0x02, chunk1...])
+    P1->>P2: notifyCharacteristicChanged(CHAR_TX, [0x01, len(4B), chunk0...])
+```
+
+### 8.4 Fragmentation & `PacketAssembler` State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Receiving : FRAME_START (0x01)<br/>Read total_len (4B BE)<br/>Validate 1..=550000
+    Receiving --> Receiving : FRAME_CONT (0x02)<br/>Append bytes to ByteArrayOutputStream
+    Receiving --> Complete : buf.size >= expectedLen
+    Complete --> Idle : Emit exact ByteArray to Rust on_rx_packet()<br/>Reset buffer
+    Receiving --> Idle : New FRAME_START resets truncated transfer
+```
 
 ---
 
-## 5. End-to-End Multi-Hop Data Flow
+## 9. Media, QR Profile Sharing & Notification Pipelines
 
-1. **Discovery (`Alice ↔ Bob ↔ Charlie`):**
-   - `Alice` and `Bob` connect over BLE GATT; `Bob` and `Charlie` connect over BLE GATT (`Alice` and `Charlie` are out of direct Bluetooth range).
-   - `Alice` sends a signed `Announce(ttl=7)` containing her `PublicIdentity` (`ed25519_pub`, `x25519_pub`, `display_name`).
-   - `Bob` verifies `Alice`'s signature, adds `Alice` (`hop_count = 0`), decrements `ttl` to `6`, and broadcasts the exact packet to `Charlie`.
-   - `Charlie` verifies `Alice`'s signature (still valid because `ttl` is excluded from signing bytes!) and adds `Alice` (`hop_count = 1`, `"Via 1 relay phone(s)"`).
-2. **Encrypted Direct Message / Photo / Voice Note (`Alice → Charlie` via `Bob`):**
-   - `Alice` wraps `[MEDIA_TAG || payload]` and encrypts with `ChaCha20-Poly1305` using `SessionKeys::derive(Alice, Charlie).tx_key` + a fresh unique 96-bit nonce + header AAD, signs with `Alice`'s Ed25519 key, and sends over BLE GATT to `Bob`.
-   - `Bob` checks `DedupCache`, verifies `Alice`'s Ed25519 signature, sees `dest_id != Bob`, decrements `ttl` to `6`, and relays the opaque ciphertext to `Charlie`. `Bob` cannot decrypt the payload.
-   - `Charlie` checks `DedupCache`, verifies `Alice`'s Ed25519 signature, checks `ReplayWindow(Alice, seq_num)`, decrypts with `SessionKeys::derive(Charlie, Alice).rx_key`, displays the message/photo/voice note, fires a high-priority Android notification, and sends a signed `Ack` back through `Bob` to `Alice` (turning `Alice`'s tick into blue double-ticks `✓✓`).
+| Component | File | Exact Specification |
+|---|---|---|
+| **Image Compression** | `MediaHelpers.kt` (`ImageCompressor`) | Reads Android Photo Picker `Uri`, scales max dimension to `720 px`, iteratively compresses JPEG from quality `78` down by `-12` until `<= 80 KB`. |
+| **Voice Note Recording** | `MediaHelpers.kt` (`VoiceNoteManager`) | `MediaRecorder` `MPEG_4` container, `AAC` encoder, `16,000 Hz` sample rate, `24,000 bps` bitrate (~3 KB/sec). Max 450 KB. Played via `MediaPlayer` from temp cache file (deleted on completion). |
+| **QR Profile Sharing** | `ProfileQrAndNotifier.kt` (`QrCodeGenerator`) | Encodes `meshchat://profile?id=<id>&name=<name>&bio=<bio>&pub=<ed25519_pub>` into a 560×560 monochrome `Bitmap` via ZXing `QRCodeWriter`. |
+| **Message Notifications** | `ProfileQrAndNotifier.kt` (`MessageNotifier`) | Channel `meshchat_incoming_messages` (`IMPORTANCE_HIGH`, vibration ON). Displays sender name + preview (`📷 Photo`, `🎤 Voice note`, or text); tap opens `MainActivity`. |
 
 ---
 
-## 6. Security Properties & Threat Model
+## 10. Android Lifecycle, Threading & State Architecture
 
-- **Confidentiality:** End-to-end ChaCha20-Poly1305 with X25519 + HKDF-SHA256 directional keys (128-bit security, equivalent to RSA-3072). Intermediate BLE relay phones cannot decrypt direct chats, photos, or voice notes.
-- **Authenticity & Integrity:** Ed25519 signatures over immutable header + payload + AEAD AAD prevent spoofing, header tampering, and unauthenticated relay flooding.
-- **Replay & Loop Immunity:** Per-peer 64-slot `ReplayWindow` rejects replayed sequence numbers; bounded LRU `DedupCache` prevents forwarding loops in cyclic Bluetooth topologies.
-- **At-Rest Key Protection:** Private keys are zeroized on drop in Rust and wrapped with Android Keystore AES-256-GCM on device.
+```mermaid
+flowchart TD
+    ACT["MainActivity (Main Thread)"]
+    LIFE["ON_RESUME Observer + ACTION_STATE_CHANGED Receiver"]
+    PERM{"Bluetooth Perms<br/>& BT Enabled?"}
+    DLG["System Permission Dialog /<br/>ACTION_REQUEST_ENABLE Dialog"]
+    VM["MeshViewModel (viewModelScope)"]
+    FG["MeshForegroundService<br/>(Persistent Notification)"]
+    TX["TX Pump Coroutine (Dispatchers.IO)<br/>Polls Rust every 40ms + Re-announce every 8s"]
+    BT["BluetoothMeshEngine<br/>(BLE Callbacks + GATT IO)"]
+    RUST["Rust MeshEngine (Mutex<MeshNode>)"]
+    FLOW["StateFlow<MeshUiState> -> Jetpack Compose UI"]
+
+    ACT --> LIFE
+    LIFE --> PERM
+    PERM -- "No" --> DLG
+    PERM -- "Yes" --> VM
+    VM --> FG
+    VM --> TX
+    TX --> RUST
+    TX --> BT
+    BT -- "Reassembled MeshPacket" --> RUST
+    RUST -- "MeshEventFfi" --> VM
+    VM --> FLOW
+```
+
+---
+
+## 11. WhatsApp-Style UI Design System & Navigation
+
+### 11.1 Color Palette (`Theme.kt`)
+
+| Token | Hex | Usage |
+|---|---|---|
+| `Background` | `#0B141A` | Main chat canvas & dark background |
+| `TopBar` / `CardSurface` | `#1F2C34` | Top app bar, search pill, settings cards, composer pill |
+| `OutgoingBubble` | `#005C4B` | Sent message bubbles |
+| `IncomingBubble` | `#202C33` | Received message bubbles |
+| `PrimaryAccent` | `#00A884` | Action buttons, FAB, mic/send button, active highlights |
+| `ReadTickBlue` | `#53BDEB` | Delivered double-ticks (`✓✓`) upon receiving signed ACK |
+| `PrimaryText` / `SecondaryText` | `#E9EDEF` / `#8696A0` | Primary typography & timestamps/subtitles |
+
+### 11.2 Navigation & Back-Button State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> WelcomeSetup : !hasIdentity
+    [*] --> ChatsTab : hasIdentity
+    WelcomeSetup --> ChatsTab : setupIdentity() completes
+    ChatsTab --> NearbyTab : BottomBar / FAB
+    ChatsTab --> SettingsTab : BottomBar
+    NearbyTab --> ChatsTab : BackHandler / BottomBar
+    SettingsTab --> ChatsTab : BackHandler / BottomBar
+    ChatsTab --> ChatThread : Tap Peer
+    NearbyTab --> ChatThread : Tap Peer
+    ChatThread --> ChatsTab : BackHandler / TopBar Back Arrow
+    SettingsTab --> WelcomeSetup : Clear Identity & Reset Keys
+```
+
+- **Keyboard Handling:** `AndroidManifest.xml` sets `android:windowSoftInputMode="adjustResize"`. `ChatThreadScreen` uses `contentWindowInsets = WindowInsets.statusBars` on `Scaffold` and applies `.navigationBarsPadding().imePadding()` strictly to the inner content column so the `TopAppBar` remains pinned while the bottom composer rises cleanly above the IME.
+
+---
+
+## 12. Automated Test & Verification Matrix
+
+Run all 19 Rust tests with `cargo test --workspace`:
+
+| Test Suite | Test Name | What It Verifies |
+|---|---|---|
+| `core` unit (10) | `identity_generation_and_wire_roundtrip` | Ed25519 + X25519 generation, `PublicIdentity` wire codec, `IdentitySecretBundle` restore |
+| `core` unit | `tampered_device_id_fails_self_consistency` | Self-certifying `DeviceId` rejects spoofed IDs |
+| `core` unit | `x25519_hkdf_directional_keys_match_across_peers` | `alice.tx == bob.rx`, `alice.rx == bob.tx`, `tx != rx` |
+| `core` unit | `chacha20_poly1305_aead_roundtrip_and_tamper_rejection` | AEAD encrypt/decrypt + AAD & ciphertext tamper rejection |
+| `core` unit | `ed25519_sign_and_verify` | Signature verification + tamper failure |
+| `core` unit | `replay_window_accepts_out_of_order_and_rejects_replays` | `seq=0`, duplicate, out-of-order within 64, and expired `seq` |
+| `core` unit | `packet_roundtrip_and_ttl_decrement_preserves_signature` | Binary v2 codec + mutable `ttl` preserves Ed25519 signature |
+| `core` unit | `lru_evicts_least_recently_used_entry` | Bounded LRU eviction order |
+| `core` unit | `peer_table_tracks_and_expires_inactive_peers` | Peer tracking + inactivity expiry |
+| `core` unit | `scheduler_respects_backoff_and_priority` | Randomized backoff + `Ack > Forward` priority |
+| `core/tests/mesh_integration.rs` (5) | `three_node_multihop_discovery_encrypted_dm_and_ack` | `Alice ↔ Bob ↔ Charlie` discovery, E2E DM, relay, and ACK |
+| `core/tests/mesh_integration.rs` | `triangle_topology_prevents_infinite_loops_and_enforces_ttl` | Zero infinite loops in cycle + `TTL=1` drop |
+| `core/tests/mesh_integration.rs` | `rejects_forged_signatures_and_replay_attacks` | Eve forgery rejected pre-forward; replay rejected by `ReplayWindow` |
+| `core/tests/mesh_integration.rs` | `store_and_forward_delivers_when_peer_announces_later` | Offline peer queue flushes automatically on late `Announce` |
+| `core/tests/mesh_integration.rs` | `encrypted_group_messaging` | Group key decryption + non-member isolation |
+| `core/tests/security_and_perf.rs` (3) | `malformed_and_fuzzed_packets_never_panic_or_authenticate` | 250+ random truncations/bit-flips — 0 panics, 0 accepted |
+| `core/tests/security_and_perf.rs` | `five_node_ring_mesh_routing_and_duplicate_storm_terminates_cleanly` | 5-node ring floods cleanly in `<= 5` total transmissions |
+| `core/tests/security_and_perf.rs` | `bluetooth_large_encrypted_media_packet_latency` | 200 KB encrypted image serialize/encrypt/verify/decrypt benchmark |
+| `ffi/tests/ffi_interop.rs` (1) | `three_phone_bluetooth_multihop_text_image_and_voicenote_e2e_encrypted` | Full UniFFI 3-phone relay of Text + 64 KB Image + 32 KB Voice Note; proves relay Bob cannot read plaintext |
+
+---
+
+## 13. Security Threat Model & Attack Mitigation Matrix
+
+| Threat / Attack Vector | Mitigation in MeshChat |
+|---|---|
+| **Compromised Intermediate Relay Phone** (attacker inspects RAM or Bluetooth traffic on Phone B) | Direct messages, photos, and voice notes are encrypted end-to-end with `ChaCha20-Poly1305` using `X25519(A, C)` + `HKDF-SHA256`. Phone B only sees routing headers and opaque ciphertext. |
+| **Passive BLE Sniffing** | All message payloads are encrypted prior to BLE GATT framing; only public `Announce` identities and routing IDs are visible. |
+| **Spoofing / Packet Injection / Mesh Flooding** | Every packet is signed with `Ed25519`. Relay nodes verify the sender's signature **before** forwarding; unauthenticated packets are dropped immediately. |
+| **Replay Attacks** | Per-peer 64-slot sliding `ReplayWindow` rejects reused or stale `seq_num` values; `DedupCache` drops duplicate `(sender_id, message_id)` pairs. |
+| **Reflection Attacks** | `SessionKeys::derive` uses distinct directional HKDF info labels (`local \|\| peer` vs `peer \|\| local`), so `tx_key != rx_key`. |
+| **Infinite Routing Loops** | Bounded LRU `DedupCache` + per-hop `TTL` decrement (max 7 hops). |
+| **At-Rest Key Extraction** | Private keys use `ZeroizeOnDrop` in Rust and are encrypted at rest via hardware-backed Android Keystore `AES-256-GCM`. |
+| **Scope Limitations** | (1) Routing metadata (`sender_id`, `dest_id`, packet size) is visible to relays for forwarding. (2) RF jamming in the 2.4 GHz BLE band cannot be prevented cryptographically. |
+
+---
+
+## 14. Build, Cross-Compilation & Troubleshooting Playbook
+
+### 14.1 Full Build Commands
+
+```bash
+# 1. Run all Rust tests
+cargo test --workspace
+
+# 2. Regenerate UniFFI Kotlin bindings (only needed when ffi/src/lib.rs changes)
+cargo build -p meshchat-ffi
+cargo run -p meshchat-ffi --bin uniffi-bindgen -- generate \
+  --library target/debug/libmeshchat_ffi.so \
+  --language kotlin \
+  --out-dir android/app/src/main/java
+
+# 3. Cross-compile stripped release .so libraries for Android (arm64-v8a & x86_64)
+NDK_BIN="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang"
+
+cargo build --release -p meshchat-ffi --lib --target aarch64-linux-android
+cargo build --release -p meshchat-ffi --lib --target x86_64-linux-android
+
+cp target/aarch64-linux-android/release/libmeshchat_ffi.so android/app/src/main/jniLibs/arm64-v8a/
+cp target/x86_64-linux-android/release/libmeshchat_ffi.so android/app/src/main/jniLibs/x86_64/
+"$NDK_BIN/llvm-strip" android/app/src/main/jniLibs/*/libmeshchat_ffi.so
+
+# 4. Build Android APK & copy to Desktop
+cd android
+gradle :app:assembleDebug --no-daemon
+cp app/build/outputs/apk/debug/app-debug.apk ~/Desktop/MeshChat.apk
+```
+
+### 14.2 Common Android BLE Troubleshooting
+- **Phones on Android 8–11 not finding each other:** Android ≤ 11 requires both **Location permission** AND the system **Location (GPS) toggle** to be ON for BLE scanning to return results.
+- **Aggressive OEM Battery Killers (Xiaomi/Oppo/Vivo/Samsung):** Disable battery optimization for MeshChat so `MeshForegroundService` can maintain continuous BLE GATT relay links with the screen off.
+- **Stale Identity after Reinstall:** Use **Settings → Clear Identity & Reset Keys** to regenerate fresh Ed25519 + X25519 keys cleanly.
