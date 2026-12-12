@@ -46,7 +46,7 @@ jobs:
           cd ios
           xcodegen generate
 
-      - name: Build unsigned Release iOS app
+      - name: Build Release iOS app
         run: |
           cd ios
           xcodebuild \
@@ -60,19 +60,16 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package unsigned IPA
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      - name: Package IPA
         run: |
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/MeshChat.app dist/Payload/
           cd dist
-          zip -qry "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" Payload
-          shasum -a 256 "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" > "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256"
-          ls -lh "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa"
-          cat "MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256"
+          zip -qry "MeshChat.ipa" Payload
+          ls -lh "MeshChat.ipa"
+          shasum -a 256 "MeshChat.ipa"
 
-      - name: Upload iOS IPA to GitHub Release
+      - name: Upload MeshChat.ipa to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -80,7 +77,4 @@ jobs:
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --title "MeshChat $RELEASE_TAG" --generate-notes
           fi
-          gh release upload "$RELEASE_TAG" \
-            "dist/MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa" \
-            "dist/MeshChat-${RELEASE_TAG}-iOS-unsigned.ipa.sha256" \
-            --clobber
+          gh release upload "$RELEASE_TAG" "dist/MeshChat.ipa" --clobber
