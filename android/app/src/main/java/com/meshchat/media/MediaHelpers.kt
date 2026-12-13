@@ -95,6 +95,29 @@ object ImageCompressor {
             true,
         )
     }
+
+    /** Creates a compact JPEG thumbnail (<= 10 KB) suitable for E2E encrypted BLE profile sync. */
+    fun compressBytesToThumbnailJpeg(bytes: ByteArray, maxDim: Int = 180, maxBytes: Int = 10_000): ByteArray? = runCatching {
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+        var scaled = scaleToMaxDim(bmp, maxDim)
+        if (scaled !== bmp) bmp.recycle()
+        val out = ByteArrayOutputStream()
+        var quality = 74
+        do {
+            out.reset()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            quality -= 12
+        } while (out.size() > maxBytes && quality >= 22)
+        if (out.size() > maxBytes) {
+            val tiny = scaleToMaxDim(scaled, 112)
+            if (tiny !== scaled) scaled.recycle()
+            scaled = tiny
+            out.reset()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 55, out)
+        }
+        scaled.recycle()
+        out.toByteArray().takeIf { it.isNotEmpty() }
+    }.getOrNull()
 }
 
 data class RecordedVoiceResult(

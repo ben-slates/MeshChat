@@ -1,5 +1,7 @@
 package com.meshchat.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,18 +12,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.meshchat.ui.state.MeshUiState
 import com.meshchat.ui.theme.MeshColors
 
@@ -241,6 +251,212 @@ private fun PolicySection(title: String, body: String) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(body, color = MeshColors.PrimaryText.copy(alpha = 0.9f), fontSize = 13.sp, lineHeight = 19.sp)
+        }
+    }
+}
+
+/** WhatsApp-style Contact Info Screen (View full-screen DP, Bio/About, Username, and Encryption details) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PeerProfileScreen(
+    peerIdHex: String,
+    state: MeshUiState,
+    onOpenChat: () -> Unit,
+    onRefreshProfile: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val livePeer = state.peers.firstOrNull { it.deviceIdHex == peerIdHex }
+    val profile = state.peerProfiles[peerIdHex]
+    val displayName = livePeer?.displayName
+        ?: profile?.displayName?.takeIf { it.isNotBlank() }
+        ?: state.knownPeerNames[peerIdHex]
+        ?: "Mesh User"
+    val bio = profile?.bio?.takeIf { it.isNotBlank() }
+        ?: if (livePeer != null) "Hey there! I am using MeshChat." else "No bio shared yet"
+    val photoBytes = profile?.photoBytes
+    var showFullDp by remember { mutableStateOf(false) }
+
+    if (showFullDp && photoBytes != null) {
+        val fullBmp = remember(photoBytes) {
+            BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)?.asImageBitmap()
+        }
+        Dialog(onDismissRequest = { showFullDp = false }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black),
+            ) {
+                if (fullBmp != null) {
+                    Image(
+                        bitmap = fullBmp,
+                        contentDescription = "$displayName profile photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 260.dp, max = 500.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { showFullDp = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f)),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MeshColors.Background,
+        contentWindowInsets = WindowInsets.statusBars,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                title = { Text("Contact info", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier.clickable(enabled = photoBytes != null) { showFullDp = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                UserAvatar(
+                    name = displayName,
+                    photoBytes = photoBytes,
+                    sizeDp = 136,
+                )
+            }
+            if (photoBytes != null) {
+                Spacer(Modifier.height(6.dp))
+                Text("Tap photo to view full size", color = MeshColors.PrimaryAccent, fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                displayName,
+                color = MeshColors.PrimaryText,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "@$peerIdHex",
+                color = MeshColors.SecondaryText,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+
+            Spacer(Modifier.height(18.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = onOpenChat,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(23.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = MeshColors.Background, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Message", color = MeshColors.Background, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onRefreshProfile,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(23.dp),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Sync Profile", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            // About / Bio section
+            Surface(
+                color = MeshColors.CardSurface,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, MeshColors.CardBorder, RoundedCornerShape(14.dp)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("About", color = MeshColors.SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(bio, color = MeshColors.PrimaryText, fontSize = 15.sp, lineHeight = 21.sp)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            // Connection & E2E Encryption section
+            val routeText = when {
+                livePeer == null -> "Offline • Messages queued via store-and-forward"
+                livePeer.hopCount == 0 -> "Connected directly over Bluetooth BLE"
+                else -> "Connected via ${livePeer.hopCount} Bluetooth relay phone(s)"
+            }
+            Surface(
+                color = MeshColors.CardSurface,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, MeshColors.CardBorder, RoundedCornerShape(14.dp)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Bluetooth Mesh Route", color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(routeText, color = MeshColors.SecondaryText, fontSize = 12.sp)
+                        }
+                    }
+                    HorizontalDivider(color = MeshColors.Divider, thickness = 0.6.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Encryption", color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Messages, photos, voice notes, and profile DPs are end-to-end encrypted with ChaCha20-Poly1305 & X25519.",
+                                color = MeshColors.SecondaryText,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                    if (livePeer != null && livePeer.ed25519PubHex.isNotBlank()) {
+                        HorizontalDivider(color = MeshColors.Divider, thickness = 0.6.dp)
+                        Text("Ed25519 Public Key", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                        Text(
+                            livePeer.ed25519PubHex.chunked(8).joinToString(" "),
+                            color = MeshColors.PrimaryText.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

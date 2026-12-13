@@ -3,6 +3,7 @@ package com.meshchat.ui.state
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.meshchat.bluetooth.BluetoothMeshEngine
@@ -35,8 +36,17 @@ enum class MediaKindUi { TEXT, IMAGE, VOICE_NOTE }
 data class PeerUiModel(
     val deviceIdHex: String,
     val displayName: String,
+    val ed25519PubHex: String = "",
     val lastSeenMs: Long,
     val hopCount: Int,
+)
+
+data class PeerProfileUiModel(
+    val deviceIdHex: String,
+    val displayName: String,
+    val bio: String = "",
+    val photoBytes: ByteArray? = null,
+    val updatedAtMs: Long = 0L,
 )
 
 data class ChatMessageUiModel(
@@ -72,6 +82,7 @@ data class MeshUiState(
     val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
     val knownPeerNames: Map<String, String> = emptyMap(),
+    val peerProfiles: Map<String, PeerProfileUiModel> = emptyMap(),
     val messages: List<ChatMessageUiModel> = emptyList(),
     val unreadCounts: Map<String, Int> = emptyMap(),
     val activeChatId: String? = null,
@@ -106,6 +117,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     private var recordingTickerJob: Job? = null
     private var playbackTickerJob: Job? = null
     private var pendingImageChatId: String? = null
+    private val sentProfileRevisions = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val _uiState = MutableStateFlow(
         MeshUiState(
@@ -133,12 +145,17 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = historyStore.load()
-            if (loaded.messages.isNotEmpty() || loaded.unreadCounts.isNotEmpty() || loaded.knownPeerNames.isNotEmpty()) {
+            if (loaded.messages.isNotEmpty() ||
+                loaded.unreadCounts.isNotEmpty() ||
+                loaded.knownPeerNames.isNotEmpty() ||
+                loaded.peerProfiles.isNotEmpty()
+            ) {
                 _uiState.update { cur ->
                     val mergedMessages = (loaded.messages + cur.messages)
                         .distinctBy { it.messageIdHex }
                         .sortedBy { it.timestampMs }
                     val mergedNames = loaded.knownPeerNames + cur.knownPeerNames
+                    val mergedProfiles = loaded.peerProfiles + cur.peerProfiles
                     val mergedUnread = HashMap<String, Int>(loaded.unreadCounts).apply {
                         for ((k, v) in cur.unreadCounts) {
                             this[k] = (this[k] ?: 0) + v
@@ -148,6 +165,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     cur.copy(
                         messages = mergedMessages,
                         knownPeerNames = mergedNames,
+                        peerProfiles = mergedProfiles,
                         unreadCounts = mergedUnread,
                     )
                 }
@@ -165,8 +183,48 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     messages = cur.messages,
                     unreadCounts = cur.unreadCounts,
                     knownPeerNames = cur.knownPeerNames,
+                    peerProfiles = cur.peerProfiles,
                 )
             }
+        }
+    }
+
+    private fun currentProfileRevision(cur: MeshUiState = _uiState.value): String =
+        "${cur.displayName}|${cur.bio}|${cur.profilePhotoBytes?.contentHashCode() ?: 0}"
+
+    private fun buildProfileSyncBytes(cur: MeshUiState = _uiState.value): ByteArray {
+        val obj = org.json.JSONObject().apply {
+            put("name", cur.displayName)
+            put("bio", cur.bio)
+            val thumb = cur.profilePhotoBytes?.let { raw ->
+                ImageCompressor.compressBytesToThumbnailJpeg(raw) ?: raw.takeIf { it.size <= 14_000 }
+            }
+            if (thumb != null && thumb.isNotEmpty()) {
+                put("avatar_b64", Base64.encodeToString(thumb, Base64.NO_WRAP))
+            }
+        }
+        return obj.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    fun syncProfileToPeer(peerIdHex: String, force: Boolean = true) {
+        val eng = engine ?: return
+        val cur = _uiState.value
+        if (!cur.hasIdentity) return
+        val rev = currentProfileRevision(cur)
+        if (!force && sentProfileRevisions[peerIdHex] == rev) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val payload = buildProfileSyncBytes(cur)
+                eng.sendDirectMedia(peerIdHex, MediaKindFfi.PROFILE, payload, System.currentTimeMillis().toULong())
+                sentProfileRevisions[peerIdHex] = rev
+            }
+        }
+    }
+
+    private fun syncProfileToAllPeers() {
+        val peerIds = _uiState.value.peers.map { it.deviceIdHex }
+        for (pid in peerIds) {
+            syncProfileToPeer(pid, force = true)
         }
     }
 
@@ -485,6 +543,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     statusText = "Profile updated",
                 )
             }
+            syncProfileToAllPeers()
         }
     }
 
@@ -494,6 +553,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             if (jpeg != null) {
                 runCatching { avatarFile.writeBytes(jpeg) }
                 _uiState.update { it.copy(profilePhotoBytes = jpeg, statusText = "Profile photo updated") }
+                syncProfileToAllPeers()
             }
         }
     }
@@ -501,6 +561,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     fun resetIdentity() {
         stopAll()
         engine = null
+        sentProfileRevisions.clear()
         runCatching { keystore.clearIdentity() }
         runCatching { historyStore.clearAll() }
         runCatching { avatarFile.delete() }
@@ -522,19 +583,44 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             PeerUiModel(
                 deviceIdHex = p.deviceIdHex,
                 displayName = p.displayName,
+                ed25519PubHex = p.ed25519PubHex,
                 lastSeenMs = p.lastSeenMs.toLong(),
                 hopCount = p.hopCount.toInt(),
             )
         }
         val nameById = peerList.associate { it.deviceIdHex to it.displayName }
 
-        // Measure duration & save incoming media to encrypted disk cache before updating UI state
+        // Pre-process incoming media & profile sync payloads before UI state update
         val durationsByMsgId = HashMap<String, Long>()
+        val incomingProfiles = HashMap<String, PeerProfileUiModel>()
         for (ev in events) {
-            if (ev is MeshEventFfi.DirectMessageReceived && ev.kind != MediaKindFfi.TEXT) {
-                historyStore.saveMedia(ev.messageIdHex, ev.data)
-                if (ev.kind == MediaKindFfi.VOICE_NOTE) {
-                    durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
+            if (ev is MeshEventFfi.DirectMessageReceived) {
+                when (ev.kind) {
+                    MediaKindFfi.IMAGE -> historyStore.saveMedia(ev.messageIdHex, ev.data)
+                    MediaKindFfi.VOICE_NOTE -> {
+                        historyStore.saveMedia(ev.messageIdHex, ev.data)
+                        durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
+                    }
+                    MediaKindFfi.PROFILE -> {
+                        runCatching {
+                            val obj = org.json.JSONObject(String(ev.data, Charsets.UTF_8))
+                            val name = obj.optString("name", "").trim()
+                            val bio = obj.optString("bio", "").trim()
+                            val b64 = obj.optString("avatar_b64", "")
+                            val avatarBytes = if (b64.isNotEmpty()) Base64.decode(b64, Base64.DEFAULT) else null
+                            if (avatarBytes != null && avatarBytes.isNotEmpty()) {
+                                historyStore.savePeerAvatar(ev.fromHex, avatarBytes)
+                            }
+                            incomingProfiles[ev.fromHex] = PeerProfileUiModel(
+                                deviceIdHex = ev.fromHex,
+                                displayName = name.ifEmpty { nameById[ev.fromHex] ?: "Mesh User" },
+                                bio = bio,
+                                photoBytes = avatarBytes ?: _uiState.value.peerProfiles[ev.fromHex]?.photoBytes,
+                                updatedAtMs = System.currentTimeMillis(),
+                            )
+                        }
+                    }
+                    MediaKindFfi.TEXT -> Unit
                 }
             }
         }
@@ -543,6 +629,13 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             var msgs = cur.messages
             var unread = cur.unreadCounts
             var names = cur.knownPeerNames + nameById
+            var profiles = cur.peerProfiles
+            for ((pid, prof) in incomingProfiles) {
+                profiles = profiles + (pid to prof)
+                if (prof.displayName.isNotBlank()) {
+                    names = names + (pid to prof.displayName)
+                }
+            }
             var relayed = cur.relayedPacketsCount
             var status = cur.statusText
 
@@ -554,6 +647,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                         names = names + (ev.deviceIdHex to ev.displayName)
                     }
                     is MeshEventFfi.DirectMessageReceived -> {
+                        if (ev.kind == MediaKindFfi.PROFILE) continue
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         val uiKind = ev.kind.toUi()
                         val sender = names[ev.fromHex] ?: "Mesh User"
@@ -595,11 +689,16 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             cur.copy(
                 peers = peerList,
                 knownPeerNames = names,
+                peerProfiles = profiles,
                 messages = msgs,
                 unreadCounts = unread,
                 relayedPacketsCount = relayed,
                 statusText = status,
             )
+        }
+        // Automatically sync our E2E encrypted DP + bio to any newly discovered / updated peer
+        for (p in peerList) {
+            syncProfileToPeer(p.deviceIdHex, force = false)
         }
         if (events.any {
                 it is MeshEventFfi.DirectMessageReceived ||
@@ -615,6 +714,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         MediaKindFfi.TEXT -> MediaKindUi.TEXT
         MediaKindFfi.IMAGE -> MediaKindUi.IMAGE
         MediaKindFfi.VOICE_NOTE -> MediaKindUi.VOICE_NOTE
+        MediaKindFfi.PROFILE -> MediaKindUi.TEXT
     }
 
     override fun onCleared() {

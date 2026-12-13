@@ -46,6 +46,7 @@ fn three_phone_bluetooth_multihop_text_image_and_voicenote_e2e_encrypted() {
     let fake_jpeg: Vec<u8> = (0..65_536).map(|i| ((i * 31 + 7) % 256) as u8).collect();
     let fake_voice: Vec<u8> = (0..32_768).map(|i| ((i * 17 + 3) % 256) as u8).collect();
     let text_bytes = b"Secret text relayed through Bob!".to_vec();
+    let profile_bytes = br#"{"name":"Alice","bio":"Mesh user"}"#.to_vec();
 
     t += 100;
     alice
@@ -55,7 +56,10 @@ fn three_phone_bluetooth_multihop_text_image_and_voicenote_e2e_encrypted() {
         .send_direct_media(charlie_id.clone(), MediaKindFfi::Image, fake_jpeg.clone(), t)
         .unwrap();
     alice
-        .send_direct_media(charlie_id, MediaKindFfi::VoiceNote, fake_voice.clone(), t)
+        .send_direct_media(charlie_id.clone(), MediaKindFfi::VoiceNote, fake_voice.clone(), t)
+        .unwrap();
+    alice
+        .send_direct_media(charlie_id, MediaKindFfi::Profile, profile_bytes.clone(), t)
         .unwrap();
 
     let alice_pkts = drain_tx(&alice, t);
@@ -98,5 +102,10 @@ fn three_phone_bluetooth_multihop_text_image_and_voicenote_e2e_encrypted() {
         e,
         MeshEventFfi::DirectMessageReceived { kind: MediaKindFfi::VoiceNote, data, hops: 1, .. }
         if *data == fake_voice
+    )));
+    assert!(charlie_received.iter().any(|e| matches!(
+        e,
+        MeshEventFfi::DirectMessageReceived { kind: MediaKindFfi::Profile, data, hops: 1, .. }
+        if *data == profile_bytes
     )));
 }

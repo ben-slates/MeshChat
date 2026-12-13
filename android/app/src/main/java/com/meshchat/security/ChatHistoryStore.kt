@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import com.meshchat.ui.state.ChatMessageUiModel
 import com.meshchat.ui.state.MediaKindUi
 import com.meshchat.ui.state.MessageDeliveryState
+import com.meshchat.ui.state.PeerProfileUiModel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -19,12 +20,12 @@ data class LoadedChatHistory(
     val messages: List<ChatMessageUiModel>,
     val unreadCounts: Map<String, Int>,
     val knownPeerNames: Map<String, String>,
+    val peerProfiles: Map<String, PeerProfileUiModel>,
 )
 
 /**
  * Hardware-backed Android Keystore (AES-256-GCM) encrypted local persistence for chat messages,
- * photos, voice notes, delivery ticks, unread counts, and known peer names.
- * Survives app minimize, force-close, and phone reboot while keeping plaintext off disk.
+ * photos, voice notes, delivery ticks, unread counts, and synced peer profiles (DP + bio + name).
  */
 class ChatHistoryStore(context: Context) {
 
@@ -35,33 +36,34 @@ class ChatHistoryStore(context: Context) {
 
     private val rootDir = File(context.filesDir, "mesh_history").apply { mkdirs() }
     private val mediaDir = File(rootDir, "media").apply { mkdirs() }
+    private val avatarDir = File(rootDir, "avatars").apply { mkdirs() }
     private val indexFile = File(rootDir, "chats.enc")
 
     fun saveMedia(messageIdHex: String, bytes: ByteArray) {
         if (bytes.isEmpty()) return
-        runCatching {
-            val target = File(mediaDir, "${safeId(messageIdHex)}.enc")
-            if (target.exists()) return
-            val encrypted = encryptBytes(bytes)
-            val tmp = File(mediaDir, "${safeId(messageIdHex)}.tmp")
-            tmp.writeBytes(encrypted)
-            if (!tmp.renameTo(target)) {
-                target.writeBytes(encrypted)
-                tmp.delete()
-            }
-        }
+        writeEncryptedBlob(File(mediaDir, "${safeId(messageIdHex)}.enc"), bytes, overwrite = false)
     }
 
-    fun loadMedia(messageIdHex: String): ByteArray? = runCatching {
-        val file = File(mediaDir, "${safeId(messageIdHex)}.enc")
-        if (!file.exists()) return@runCatching null
-        decryptBytes(file.readBytes())
-    }.getOrNull()
+    fun loadMedia(messageIdHex: String): ByteArray? =
+        readEncryptedBlob(File(mediaDir, "${safeId(messageIdHex)}.enc"))
+
+    fun savePeerAvatar(deviceIdHex: String, bytes: ByteArray?) {
+        val target = File(avatarDir, "${safeId(deviceIdHex)}.enc")
+        if (bytes == null || bytes.isEmpty()) {
+            runCatching { target.delete() }
+            return
+        }
+        writeEncryptedBlob(target, bytes, overwrite = true)
+    }
+
+    fun loadPeerAvatar(deviceIdHex: String): ByteArray? =
+        readEncryptedBlob(File(avatarDir, "${safeId(deviceIdHex)}.enc"))
 
     fun saveIndex(
         messages: List<ChatMessageUiModel>,
         unreadCounts: Map<String, Int>,
         knownPeerNames: Map<String, String>,
+        peerProfiles: Map<String, PeerProfileUiModel>,
     ) {
         runCatching {
             val trimmed = if (messages.size > MAX_PERSISTED_MESSAGES) {
@@ -101,11 +103,25 @@ class ChatHistoryStore(context: Context) {
                 if (v.isNotBlank()) peersObj.put(k, v)
             }
 
+            val profilesArr = JSONArray()
+            for ((id, prof) in peerProfiles) {
+                profilesArr.put(
+                    JSONObject().apply {
+                        put("id", id)
+                        put("name", prof.displayName)
+                        put("bio", prof.bio)
+                        put("hasAvatar", prof.photoBytes != null && prof.photoBytes.isNotEmpty())
+                        put("ts", prof.updatedAtMs)
+                    }
+                )
+            }
+
             val root = JSONObject().apply {
-                put("v", 1)
+                put("v", 2)
                 put("messages", msgArr)
                 put("unread", unreadObj)
                 put("peers", peersObj)
+                put("profiles", profilesArr)
             }
 
             val encrypted = encryptBytes(root.toString().toByteArray(Charsets.UTF_8))
@@ -116,7 +132,6 @@ class ChatHistoryStore(context: Context) {
                 tmp.delete()
             }
 
-            // Prune orphaned media files from evicted old messages
             mediaDir.listFiles()?.forEach { f ->
                 val base = f.name.removeSuffix(".enc")
                 if (f.name.endsWith(".enc") && base !in retainedIds) {
@@ -128,7 +143,7 @@ class ChatHistoryStore(context: Context) {
 
     fun load(): LoadedChatHistory {
         if (!indexFile.exists()) {
-            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap())
+            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap())
         }
         return runCatching {
             val plain = decryptBytes(indexFile.readBytes())
@@ -184,17 +199,53 @@ class ChatHistoryStore(context: Context) {
                 }
             }
 
-            LoadedChatHistory(messages, unread, peers)
-        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap()))
+            val profiles = HashMap<String, PeerProfileUiModel>()
+            val profArr = root.optJSONArray("profiles") ?: JSONArray()
+            for (i in 0 until profArr.length()) {
+                val o = profArr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                val hasAvatar = o.optBoolean("hasAvatar", false)
+                val avatarBytes = if (hasAvatar) loadPeerAvatar(id) else null
+                profiles[id] = PeerProfileUiModel(
+                    deviceIdHex = id,
+                    displayName = o.optString("name", peers[id] ?: "Mesh User"),
+                    bio = o.optString("bio", ""),
+                    photoBytes = avatarBytes,
+                    updatedAtMs = o.optLong("ts", 0L),
+                )
+            }
+
+            LoadedChatHistory(messages, unread, peers, profiles)
+        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap()))
     }
 
     fun clearAll() {
         runCatching {
             mediaDir.listFiles()?.forEach { it.delete() }
+            avatarDir.listFiles()?.forEach { it.delete() }
             indexFile.delete()
             File(rootDir, "chats.tmp").delete()
         }
     }
+
+    private fun writeEncryptedBlob(target: File, bytes: ByteArray, overwrite: Boolean) {
+        runCatching {
+            if (!overwrite && target.exists()) return
+            val encrypted = encryptBytes(bytes)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeBytes(encrypted)
+            if (!tmp.renameTo(target)) {
+                target.writeBytes(encrypted)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun readEncryptedBlob(file: File): ByteArray? = runCatching {
+        if (!file.exists()) return@runCatching null
+        decryptBytes(file.readBytes())
+    }.getOrNull()
 
     private fun safeId(raw: String): String =
         raw.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "m" }
@@ -202,7 +253,7 @@ class ChatHistoryStore(context: Context) {
     private fun encryptBytes(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateMasterKey())
-        val iv = cipher.iv // 12 bytes
+        val iv = cipher.iv
         val ct = cipher.doFinal(plain)
         return ByteArray(1 + iv.size + ct.size).apply {
             this[0] = iv.size.toByte()

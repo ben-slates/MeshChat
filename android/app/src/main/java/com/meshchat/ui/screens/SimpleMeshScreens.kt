@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -259,6 +260,7 @@ fun WelcomeSetupScreen(
 fun ChatsTab(
     state: MeshUiState,
     onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
+    onOpenContactInfo: (peerIdHex: String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -339,6 +341,7 @@ fun ChatsTab(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(allRows) { row ->
+                val avatarBytes = state.peerProfiles[row.id]?.photoBytes
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -346,7 +349,14 @@ fun ChatsTab(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    UserAvatar(name = row.title, isGroup = row.isGroup, sizeDp = 50)
+                    Box(modifier = Modifier.clickable { onOpenContactInfo(row.id) }) {
+                        UserAvatar(
+                            name = row.title,
+                            isGroup = row.isGroup,
+                            photoBytes = avatarBytes,
+                            sizeDp = 50,
+                        )
+                    }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -429,6 +439,7 @@ fun NearbyTab(
     state: MeshUiState,
     onRefresh: () -> Unit,
     onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
+    onOpenContactInfo: (peerIdHex: String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -487,6 +498,7 @@ fun NearbyTab(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.peers) { peer ->
                     val sub = if (peer.hopCount == 0) "Direct Bluetooth • E2E Encrypted" else "Via ${peer.hopCount} relay phone(s) • E2E Encrypted"
+                    val profile = state.peerProfiles[peer.deviceIdHex]
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
                         shape = RoundedCornerShape(14.dp),
@@ -495,11 +507,29 @@ fun NearbyTab(
                             .clickable { onOpenChat(peer.deviceIdHex, peer.displayName, sub, false) },
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            UserAvatar(name = peer.displayName, sizeDp = 46)
+                            Box(modifier = Modifier.clickable { onOpenContactInfo(peer.deviceIdHex) }) {
+                                UserAvatar(
+                                    name = peer.displayName,
+                                    photoBytes = profile?.photoBytes,
+                                    sizeDp = 46,
+                                )
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(peer.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                Text(sub, color = MeshColors.PrimaryAccent, fontSize = 12.sp)
+                                if (!profile?.bio.isNullOrBlank()) {
+                                    Text(
+                                        profile!!.bio,
+                                        color = MeshColors.SecondaryText,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(sub, color = MeshColors.PrimaryAccent, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { onOpenContactInfo(peer.deviceIdHex) }) {
+                                Icon(Icons.Default.Info, contentDescription = "View Contact Info", tint = MeshColors.SecondaryText)
                             }
                         }
                     }
@@ -523,6 +553,7 @@ fun ChatThreadScreen(
     onToggleVoiceRecord: () -> Unit,
     onCancelVoiceRecord: () -> Unit,
     onPlayVoiceNote: (String, ByteArray) -> Unit,
+    onOpenContactInfo: () -> Unit,
     onBack: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
@@ -583,12 +614,22 @@ fun ChatThreadScreen(
                     }
                 },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        UserAvatar(name = title, isGroup = isGroup, sizeDp = 38)
+                    val peerAvatar = state.peerProfiles[chatId]?.photoBytes
+                    val displayTitle = state.peers.firstOrNull { it.deviceIdHex == chatId }?.displayName
+                        ?: state.peerProfiles[chatId]?.displayName?.takeIf { it.isNotBlank() }
+                        ?: title
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenContactInfo)
+                            .padding(vertical = 4.dp),
+                    ) {
+                        UserAvatar(name = displayTitle, isGroup = isGroup, photoBytes = peerAvatar, sizeDp = 38)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text(title, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1)
+                            Text(displayTitle, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Tap here for contact info • $subtitle", color = MeshColors.SecondaryText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 },

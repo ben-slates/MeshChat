@@ -1875,7 +1875,8 @@ enum class MediaKindFfi {
     
     TEXT,
     IMAGE,
-    VOICE_NOTE;
+    VOICE_NOTE,
+    PROFILE;
     companion object
 }
 

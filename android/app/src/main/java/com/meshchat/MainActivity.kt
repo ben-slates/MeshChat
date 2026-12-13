@@ -96,6 +96,7 @@ private fun MeshChatRoot(
     val state by vm.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
     var activeChat by remember { mutableStateOf<ActiveChatTarget?>(null) }
+    var contactInfoPeerId by remember { mutableStateOf<String?>(null) }
     var subScreen by remember { mutableStateOf(SettingsSubScreen.NONE) }
 
     // Biometric App Lock state
@@ -273,13 +274,14 @@ private fun MeshChatRoot(
         return
     }
 
-    // Clean Android Back navigation across sub-screens, chat threads, and tabs
+    // Clean Android Back navigation across sub-screens, contact info, chat threads, and tabs
     BackHandler(enabled = subScreen != SettingsSubScreen.NONE) { subScreen = SettingsSubScreen.NONE }
-    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat != null) {
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId != null) { contactInfoPeerId = null }
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId == null && activeChat != null) {
         vm.cancelVoiceRecording()
         activeChat = null
     }
-    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat == null && selectedTab != 0) {
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId == null && activeChat == null && selectedTab != 0) {
         selectedTab = 0
     }
 
@@ -301,6 +303,35 @@ private fun MeshChatRoot(
             return
         }
         SettingsSubScreen.NONE -> Unit
+    }
+
+    val openProfilePeerId = contactInfoPeerId
+    if (openProfilePeerId != null) {
+        PeerProfileScreen(
+            peerIdHex = openProfilePeerId,
+            state = state,
+            onOpenChat = {
+                val peer = state.peers.firstOrNull { it.deviceIdHex == openProfilePeerId }
+                val prof = state.peerProfiles[openProfilePeerId]
+                val title = peer?.displayName
+                    ?: prof?.displayName?.takeIf { it.isNotBlank() }
+                    ?: state.knownPeerNames[openProfilePeerId]
+                    ?: "Mesh User"
+                val sub = when {
+                    peer == null -> "Offline • Store & forward"
+                    peer.hopCount == 0 -> "Direct Bluetooth"
+                    else -> "Via ${peer.hopCount} relay phone(s)"
+                }
+                activeChat = ActiveChatTarget(openProfilePeerId, title, sub, false)
+                contactInfoPeerId = null
+            },
+            onRefreshProfile = {
+                vm.syncProfileToPeer(openProfilePeerId, force = true)
+                Toast.makeText(activity, "Profile sync packet queued", Toast.LENGTH_SHORT).show()
+            },
+            onBack = { contactInfoPeerId = null },
+        )
+        return
     }
 
     val openChat = activeChat
@@ -326,6 +357,7 @@ private fun MeshChatRoot(
             },
             onCancelVoiceRecord = vm::cancelVoiceRecording,
             onPlayVoiceNote = vm::togglePlayVoiceNote,
+            onOpenContactInfo = { contactInfoPeerId = openChat.id },
             onBack = {
                 vm.cancelVoiceRecording()
                 activeChat = null
@@ -448,6 +480,7 @@ private fun MeshChatRoot(
                     onOpenChat = { id, title, sub, isGroup ->
                         activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
+                    onOpenContactInfo = { peerId -> contactInfoPeerId = peerId },
                 )
                 1 -> NearbyTab(
                     state = state,
@@ -455,6 +488,7 @@ private fun MeshChatRoot(
                     onOpenChat = { id, title, sub, isGroup ->
                         activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
+                    onOpenContactInfo = { peerId -> contactInfoPeerId = peerId },
                 )
                 else -> SimpleSettingsTab(
                     state = state,
