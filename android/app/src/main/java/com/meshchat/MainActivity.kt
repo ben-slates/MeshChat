@@ -51,10 +51,12 @@ import com.meshchat.ui.theme.MeshColors
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#131E26")),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0E171E")),
-        )
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#131E26")),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0E171E")),
+            )
+        }
         setContent {
             MeshChatTheme {
                 MeshChatRoot(activity = this)
@@ -185,7 +187,14 @@ private fun MeshChatRoot(
                 }
             }
         }
-        activity.registerReceiver(receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        runCatching {
+            ContextCompat.registerReceiver(
+                activity,
+                receiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
         onDispose { runCatching { activity.unregisterReceiver(receiver) } }
     }
 
