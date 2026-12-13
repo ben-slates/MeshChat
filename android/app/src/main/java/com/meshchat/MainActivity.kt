@@ -101,6 +101,8 @@ private fun MeshChatRoot(
     // Biometric App Lock state
     var isUnlocked by remember { mutableStateOf(!state.biometricLockEnabled) }
     var biometricError by remember { mutableStateOf<String?>(null) }
+    // Avoid re-locking when briefly leaving for our own system pickers/permission dialogs
+    var suppressNextRelock by remember { mutableStateOf(false) }
 
     val btManager = remember { activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager }
     val btPerms = remember { requiredBluetoothPermissions() }
@@ -130,6 +132,7 @@ private fun MeshChatRoot(
     }
 
     fun promptEnableBluetooth() {
+        suppressNextRelock = true
         runCatching { enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
     }
 
@@ -198,23 +201,33 @@ private fun MeshChatRoot(
         onDispose { runCatching { activity.unregisterReceiver(receiver) } }
     }
 
-    // On app open/resume: check Bluetooth permissions + ON state, and trigger fingerprint lock if enabled
+    // Re-lock immediately on minimize (ON_STOP) and prompt for fingerprint on reopen (ON_RESUME)
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, state.biometricLockEnabled) {
+    DisposableEffect(lifecycleOwner, state.biometricLockEnabled, state.hasIdentity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasBtPermissions = checkBtPerms()
-                isBluetoothOn = checkBtEnabled()
-                if (!hasBtPermissions) {
-                    btPermLauncher.launch(btPerms)
-                } else if (!isBluetoothOn) {
-                    promptEnableBluetooth()
-                } else if (state.hasIdentity) {
-                    vm.ensureBluetoothMeshStarted()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (state.hasIdentity && state.biometricLockEnabled && !suppressNextRelock) {
+                        isUnlocked = false
+                    }
                 }
-                if (state.biometricLockEnabled && !isUnlocked) {
-                    triggerBiometricUnlock()
+                Lifecycle.Event.ON_RESUME -> {
+                    suppressNextRelock = false
+                    hasBtPermissions = checkBtPerms()
+                    isBluetoothOn = checkBtEnabled()
+                    if (!hasBtPermissions) {
+                        suppressNextRelock = true
+                        btPermLauncher.launch(btPerms)
+                    } else if (!isBluetoothOn) {
+                        promptEnableBluetooth()
+                    } else if (state.hasIdentity) {
+                        vm.ensureBluetoothMeshStarted()
+                    }
+                    if (state.hasIdentity && state.biometricLockEnabled && !isUnlocked) {
+                        triggerBiometricUnlock()
+                    }
                 }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -262,6 +275,7 @@ private fun MeshChatRoot(
             EditProfileScreen(
                 state = state,
                 onPickPhoto = {
+                    suppressNextRelock = true
                     profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onSave = vm::updateProfile,
@@ -286,11 +300,15 @@ private fun MeshChatRoot(
             state = state,
             onSendText = { text -> vm.sendText(openChat.id, text) },
             onPickImage = {
+                suppressNextRelock = true
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onToggleVoiceRecord = {
                 if (hasMicPermission) vm.toggleVoiceRecording(openChat.id)
-                else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                else {
+                    suppressNextRelock = true
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
             },
             onPlayVoiceNote = vm::playVoiceNote,
             onBack = { activeChat = null },
