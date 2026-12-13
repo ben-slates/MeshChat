@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Bluetooth,
   Check,
   CheckCheck,
   Fingerprint,
@@ -10,7 +9,6 @@ import {
   Pause,
   Play,
   Send,
-  ShieldCheck,
   Camera,
 } from 'lucide-react'
 
@@ -30,36 +28,6 @@ export function HeroPhoneMockup() {
 
   return (
     <div className="relative mx-auto w-full max-w-[330px]">
-      {/* Floating Widget 1: Top-Right BLE Mesh Link */}
-      <motion.div
-        animate={{ y: [0, -8, 0] }}
-        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
-        className="glass-card absolute -right-4 top-10 z-20 hidden rounded-2xl px-3.5 py-2.5 shadow-2xl sm:flex items-center gap-2.5"
-      >
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-300">
-          <Bluetooth className="h-4 w-4" />
-        </span>
-        <div>
-          <p className="text-[11px] font-semibold text-white">BLE Mesh • 2 Hops</p>
-          <p className="text-[10px] text-emerald-400">Relay active (TTL 7)</p>
-        </div>
-      </motion.div>
-
-      {/* Floating Widget 2: Bottom-Left E2E Crypto */}
-      <motion.div
-        animate={{ y: [0, 8, 0] }}
-        transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
-        className="glass-card absolute -left-6 bottom-16 z-20 hidden rounded-2xl px-3.5 py-2.5 shadow-2xl sm:flex items-center gap-2.5"
-      >
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/25 text-indigo-300">
-          <ShieldCheck className="h-4 w-4" />
-        </span>
-        <div>
-          <p className="text-[11px] font-semibold text-white">ChaCha20-Poly1305</p>
-          <p className="text-[10px] text-slate-400">Relay nodes blind</p>
-        </div>
-      </motion.div>
-
       {/* Frameless Dark Smartphone */}
       <motion.div
         animate={{ y: [0, -6, 0] }}
@@ -165,6 +133,17 @@ export function HeroPhoneMockup() {
           </div>
         </div>
       </motion.div>
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="glass-card min-w-0 rounded-xl px-2.5 py-2 text-center">
+          <p className="truncate text-[10px] font-semibold text-cyan-200">BLE Mesh • 2 Hops</p>
+          <p className="truncate text-[9px] text-emerald-400">Relay active (TTL 7)</p>
+        </div>
+        <div className="glass-card min-w-0 rounded-xl px-2.5 py-2 text-center">
+          <p className="truncate text-[10px] font-semibold text-indigo-200">ChaCha20-Poly1305</p>
+          <p className="truncate text-[9px] text-slate-400">Relay nodes blind</p>
+        </div>
+      </div>
     </div>
   )
 }
