@@ -46,12 +46,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // Keep R8 minification disabled so JNA / UniFFI reflection & Compose resources stay intact
+            isMinifyEnabled = false
+            isShrinkResources = false
             val releaseConfig = signingConfigs.getByName("release")
             if (releaseConfig.storeFile != null) {
                 signingConfig = releaseConfig
