@@ -136,10 +136,10 @@ const FAQS = [
 
 export default function App() {
   const [releaseInfo, setReleaseInfo] = useState({
-    tag: 'v1.0.0',
+    tag: 'v1.0.1',
     apkUrl: FALLBACK_APK_URL,
-    sizeLabel: '13.3 MB',
-    htmlUrl: `${RELEASES_URL}/tag/v1.0.0`,
+    sizeLabel: '12.7 MB',
+    htmlUrl: `${RELEASES_URL}/tag/v1.0.1`,
   })
   const [activeStep, setActiveStep] = useState(0)
   const [openFaq, setOpenFaq] = useState(0)
@@ -156,9 +156,9 @@ export default function App() {
         const apkAsset = Array.isArray(data.assets)
           ? data.assets.find((a) => a.name?.toLowerCase().endsWith('.apk'))
           : null
-        const sizeMb = apkAsset?.size ? `${(apkAsset.size / (1024 * 1024)).toFixed(1)} MB` : '13.3 MB'
+        const sizeMb = apkAsset?.size ? `${(apkAsset.size / (1024 * 1024)).toFixed(1)} MB` : '12.7 MB'
         setReleaseInfo({
-          tag: data.tag_name || 'v1.0.0',
+          tag: data.tag_name || 'v1.0.1',
           apkUrl: apkAsset?.browser_download_url || FALLBACK_APK_URL,
           sizeLabel: sizeMb,
           htmlUrl: data.html_url || RELEASES_URL,
