@@ -1385,16 +1385,29 @@ private fun WhatsAppBubble(
     }
 
     val density = LocalDensity.current
+    var swipeOffsetPx by remember(msg.messageIdHex) { mutableStateOf(0f) }
+    val replySwipeThresholdPx = with(density) { 72.dp.toPx() }
+    val maxSwipeOffsetPx = with(density) { 96.dp.toPx() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (msg.isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
         Box {
+            Icon(
+                Icons.AutoMirrored.Filled.Reply,
+                contentDescription = "Swipe right to reply",
+                tint = MeshColors.PrimaryAccent.copy(alpha = (swipeOffsetPx / replySwipeThresholdPx).coerceIn(0f, 1f)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 10.dp)
+                    .size(22.dp),
+            )
             Surface(
                 color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
                 shape = bubbleShape,
                 modifier = Modifier
                     .widthIn(min = 120.dp, max = 290.dp)
+                    .offset { IntOffset(swipeOffsetPx.toInt(), 0) }
                     .border(
                         width = if (selected) 2.dp else 0.dp,
                         color = if (selected) MeshColors.PrimaryAccent else Color.Transparent,
@@ -1406,25 +1419,17 @@ private fun WhatsAppBubble(
                         onLongClick = onLongPress,
                     )
                     .pointerInput(msg.messageIdHex) {
-                        var horizontalDrag = 0f
-                        var replied = false
                         detectHorizontalDragGestures(
                             onHorizontalDrag = { change, dragAmount ->
-                                horizontalDrag += dragAmount
-                                if (!replied && horizontalDrag <= -64.dp.toPx()) {
-                                    onSwipeReply()
-                                    replied = true
-                                }
+                                swipeOffsetPx = (swipeOffsetPx + dragAmount).coerceIn(0f, maxSwipeOffsetPx)
                                 change.consume()
                             },
                             onDragEnd = {
-                                horizontalDrag = 0f
-                                replied = false
+                                val shouldReply = swipeOffsetPx >= replySwipeThresholdPx
+                                swipeOffsetPx = 0f
+                                if (shouldReply) onSwipeReply()
                             },
-                            onDragCancel = {
-                                horizontalDrag = 0f
-                                replied = false
-                            },
+                            onDragCancel = { swipeOffsetPx = 0f },
                         )
                     },
             ) {
