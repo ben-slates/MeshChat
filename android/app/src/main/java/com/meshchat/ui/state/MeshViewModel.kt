@@ -490,13 +490,19 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 val eng = engine
                 if (eng != null) {
                     val now = System.currentTimeMillis()
-                    if (btMesh.connectedNeighborCount() > 0 && now - lastAnnounceMs > 8_000L) {
+                    val hasReadyPath = btMesh.hasReadyDataPath()
+                    if (hasReadyPath && now - lastAnnounceMs > 8_000L) {
                         runCatching { eng.announce(now.toULong()) }
                         lastAnnounceMs = now
                     }
-                    while (true) {
-                        val pkt = runCatching { eng.pollTxPacket(now.toULong()) }.getOrNull() ?: break
-                        btMesh.broadcastPacket(pkt)
+                    // Do not pop scheduled packets until GATT characteristics are ready. A
+                    // connection-state callback can precede MTU/service/CCCD setup; popping
+                    // during that window permanently discarded messages and relay packets.
+                    if (hasReadyPath) {
+                        while (true) {
+                            val pkt = runCatching { eng.pollTxPacket(now.toULong()) }.getOrNull() ?: break
+                            btMesh.broadcastPacket(pkt)
+                        }
                     }
                 }
                 delay(40)

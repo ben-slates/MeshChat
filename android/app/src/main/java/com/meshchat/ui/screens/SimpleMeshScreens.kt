@@ -305,6 +305,7 @@ fun ChatsTab(
 
     var query by remember { mutableStateOf("") }
     var selectedChatId by remember { mutableStateOf<String?>(null) }
+    var chatContextMenu by remember { mutableStateOf<ChatRow?>(null) }
     var chatPendingDelete by remember { mutableStateOf<ChatRow?>(null) }
 
     val peerMap = state.peers.associateBy { it.deviceIdHex }
@@ -330,6 +331,41 @@ fun ChatsTab(
         .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
 
     val selectedChat = allRows.firstOrNull { it.id == selectedChatId }
+
+    chatContextMenu?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { chatContextMenu = null },
+            containerColor = MeshColors.CardSurface,
+            title = { Text(chat.title, color = MeshColors.PrimaryText) },
+            text = { Text("What would you like to do?", color = MeshColors.SecondaryText) },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            chatContextMenu = null
+                            selectedChatId = null
+                            onOpenContactInfo(chat.id)
+                        },
+                    ) {
+                        Text("View contact", color = MeshColors.PrimaryAccent)
+                    }
+                    TextButton(onClick = { chatContextMenu = null }) {
+                        Text("Cancel", color = MeshColors.SecondaryText)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        chatContextMenu = null
+                        chatPendingDelete = chat
+                    },
+                ) {
+                    Text("Delete chat", color = MeshColors.Error)
+                }
+            },
+        )
+    }
 
     chatPendingDelete?.let { chat ->
         AlertDialog(
@@ -445,7 +481,10 @@ fun ChatsTab(
                                     onOpenChat(row.id, row.title, row.subtitle, row.isGroup)
                                 }
                             },
-                            onLongClick = { selectedChatId = row.id },
+                            onLongClick = {
+                                selectedChatId = row.id
+                                chatContextMenu = row
+                            },
                         )
                         .background(if (isSelected) MeshColors.PrimaryAccent.copy(alpha = 0.12f) else Color.Transparent)
                         .padding(horizontal = 16.dp, vertical = 12.dp),

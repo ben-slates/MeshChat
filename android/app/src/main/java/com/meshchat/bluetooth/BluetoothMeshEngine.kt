@@ -69,7 +69,7 @@ class BluetoothMeshEngine(private val context: Context) {
     private val clientLinks = ConcurrentHashMap<String, ClientLink>()
     // Incoming GATT server subscribers (address -> ServerSubscriber)
     private val serverSubscribers = ConcurrentHashMap<String, ServerSubscriber>()
-    // Reassembly buffers per remote address
+    // Separate concurrent client-notification and server-write streams for each peer.
     private val rxAssemblers = ConcurrentHashMap<String, PacketAssembler>()
     // Connection attempt throttle per address
     private val lastConnectAttempt = ConcurrentHashMap<String, Long>()
@@ -95,6 +95,11 @@ class BluetoothMeshEngine(private val context: Context) {
         unique.addAll(serverSubscribers.keys)
         return unique.size
     }
+
+    /** A connection callback alone is not enough; wait until a characteristic path is usable. */
+    fun hasReadyDataPath(): Boolean =
+        clientLinks.values.any { it.rxChar != null } ||
+            serverSubscribers.values.any { it.notificationsEnabled }
 
     @SuppressLint("MissingPermission")
     fun start(
@@ -291,9 +296,9 @@ class BluetoothMeshEngine(private val context: Context) {
         return frames
     }
 
-    private fun onChunkReceived(remoteAddr: String, chunk: ByteArray) {
+    private fun onChunkReceived(remoteAddr: String, direction: String, chunk: ByteArray) {
         if (chunk.isEmpty()) return
-        val asm = rxAssemblers.computeIfAbsent(remoteAddr) { PacketAssembler() }
+        val asm = rxAssemblers.computeIfAbsent("$remoteAddr:$direction") { PacketAssembler() }
         val completed = asm.push(chunk)
         if (completed != null) {
             onPacketCb?.invoke(completed)
@@ -340,7 +345,7 @@ class BluetoothMeshEngine(private val context: Context) {
                 if (characteristic.uuid == CHAR_RX_UUID && value != null) {
                     device.address?.let { addr ->
                         serverSubscribers.putIfAbsent(addr, ServerSubscriber(device))
-                        onChunkReceived(addr, value)
+                        onChunkReceived(addr, "server-write", value)
                     }
                 }
             }
@@ -359,9 +364,12 @@ class BluetoothMeshEngine(private val context: Context) {
                 }
                 if (descriptor.uuid == CCCD_UUID) {
                     device.address?.let { addr ->
-                        serverSubscribers.putIfAbsent(addr, ServerSubscriber(device))
+                        val subscriber = serverSubscribers.computeIfAbsent(addr) { ServerSubscriber(device) }
+                        subscriber.notificationsEnabled = value?.contentEquals(
+                            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
+                        ) == true
                         notifyNeighborCount()
-                        onNewLinkCb?.invoke()
+                        if (subscriber.notificationsEnabled) onNewLinkCb?.invoke()
                     }
                 }
             }
@@ -515,9 +523,7 @@ class BluetoothMeshEngine(private val context: Context) {
                         return
                     }
                 }
-                scope.launch(Dispatchers.IO) {
-                    onNewLinkCb?.invoke()
-                }
+                if (txChar == null && rxChar != null) scope.launch(Dispatchers.IO) { onNewLinkCb?.invoke() }
             }
 
             override fun onDescriptorWrite(
@@ -526,8 +532,10 @@ class BluetoothMeshEngine(private val context: Context) {
                 status: Int,
             ) {
                 // Only emit our Announce after the CCCD descriptor write completes cleanly.
-                scope.launch(Dispatchers.IO) {
-                    onNewLinkCb?.invoke()
+                if (descriptor.uuid == CCCD_UUID && status == BluetoothGatt.GATT_SUCCESS) {
+                    scope.launch(Dispatchers.IO) {
+                        onNewLinkCb?.invoke()
+                    }
                 }
             }
 
@@ -547,7 +555,7 @@ class BluetoothMeshEngine(private val context: Context) {
                 if (characteristic.uuid == CHAR_TX_UUID) {
                     @Suppress("DEPRECATION")
                     val bytes = characteristic.value ?: return
-                    onChunkReceived(addr, bytes)
+                    onChunkReceived(addr, "client-notify", bytes)
                 }
             }
 
@@ -557,7 +565,7 @@ class BluetoothMeshEngine(private val context: Context) {
                 value: ByteArray,
             ) {
                 if (characteristic.uuid == CHAR_TX_UUID) {
-                    onChunkReceived(addr, value)
+                    onChunkReceived(addr, "client-notify", value)
                 }
             }
         }
@@ -664,7 +672,10 @@ class BluetoothMeshEngine(private val context: Context) {
         var rxChar: BluetoothGattCharacteristic? = null
     }
 
-    private class ServerSubscriber(val device: BluetoothDevice) : AsyncWaitLink()
+    private class ServerSubscriber(val device: BluetoothDevice) : AsyncWaitLink() {
+        @Volatile
+        var notificationsEnabled = false
+    }
 
     private class PacketAssembler {
         private var expectedLen = -1
