@@ -73,36 +73,38 @@ export function HeroPhoneMockup() {
 
         {/* App TopBar */}
         <div className="flex items-center justify-between rounded-t-2xl bg-[#131E26] px-3 py-2.5 border-b border-white/5">
-          <div className="flex items-center gap-2.5">
-            <div className="relative flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-xs font-bold text-white shadow">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-xs font-bold text-white shadow">
               S
-              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#131E26] bg-[#00A884]" />
             </div>
-            <div>
-              <p className="text-xs font-semibold text-[#EDF2F4]">Samira</p>
-              <p className="text-[10px] text-[#8A9BA8]">Tap for contact info • 1 hop</p>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-[#EDF2F4]">Samira</p>
+              <p className="flex items-center gap-1 text-[9px] leading-tight text-[#8A9BA8]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00A884]" />
+                <span className="truncate">Tap for contact info • 1 hop</span>
+              </p>
             </div>
           </div>
-          <span className="rounded-full bg-[#00A884]/15 px-2 py-0.5 text-[10px] font-medium text-[#00A884]">
+          <span className="ml-1 shrink-0 whitespace-nowrap rounded-full bg-[#00A884]/15 px-1.5 py-0.5 text-[9px] font-medium text-[#00A884] sm:px-2 sm:text-[10px]">
             BLE E2EE
           </span>
         </div>
 
         {/* Chat Thread Body */}
         <div className="space-y-2.5 bg-[#0B141A] px-2.5 py-3 text-left">
-          <div className="mx-auto flex w-fit items-center gap-1.5 rounded-lg bg-[#18252E] px-2.5 py-1 text-[9.5px] text-[#8A9BA8]">
+          <div className="mx-auto flex w-fit max-w-full items-center gap-1.5 rounded-lg bg-[#18252E] px-2 py-1 text-[9px] text-[#8A9BA8] sm:px-2.5 sm:text-[9.5px]">
             <Lock className="h-2.5 w-2.5 text-amber-400" />
             Relay phones cannot decrypt this chat.
           </div>
 
           {/* Incoming text */}
-          <div className="max-w-[82%] rounded-2xl rounded-tl-sm bg-[#1E2B34] px-3 py-2 text-[11.5px] text-[#EDF2F4]">
+          <div className="max-w-[82%] break-words rounded-2xl rounded-tl-sm bg-[#1E2B34] px-3 py-2 text-[11px] text-[#EDF2F4] sm:text-[11.5px]">
             <p>Signal is completely dead up here. Can you reach base camp?</p>
             <p className="mt-1 text-right text-[9px] text-[#8A9BA8]">Relayed (1h) • 21:14</p>
           </div>
 
           {/* Outgoing text with Blue Read Ticks */}
-          <div className="ml-auto max-w-[84%] rounded-2xl rounded-tr-sm bg-[#005C4B] px-3 py-2 text-[11.5px] text-[#EDF2F4]">
+          <div className="ml-auto max-w-[84%] break-words rounded-2xl rounded-tr-sm bg-[#005C4B] px-3 py-2 text-[11px] text-[#EDF2F4] sm:text-[11.5px]">
             <p>Got it over Bluetooth! Forwarding route coordinates now.</p>
             <div className="mt-1 flex items-center justify-end gap-1 text-[9px] text-white/70">
               <span>Edited • 21:15</span>

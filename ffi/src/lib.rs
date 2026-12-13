@@ -162,8 +162,10 @@ impl MeshEngine {
     #[uniffi::constructor]
     pub fn new_random(display_name: String) -> Result<Self, FfiError> {
         let identity = DeviceIdentity::generate(display_name);
-        let mut cfg = MeshConfig::default();
-        cfg.default_ttl = 7;
+        let mut cfg = MeshConfig {
+            default_ttl: 7,
+            ..MeshConfig::default()
+        };
         // Fast backoff for high-speed Bluetooth links (20–80 ms).
         cfg.backoff.min_forward_backoff_ms = 20;
         cfg.backoff.max_forward_backoff_ms = 80;
@@ -182,8 +184,10 @@ impl MeshEngine {
                 msg: e.to_string(),
             })?;
         let identity = DeviceIdentity::from_secret_bundle(&bundle);
-        let mut cfg = MeshConfig::default();
-        cfg.default_ttl = 7;
+        let mut cfg = MeshConfig {
+            default_ttl: 7,
+            ..MeshConfig::default()
+        };
         cfg.backoff.min_forward_backoff_ms = 20;
         cfg.backoff.max_forward_backoff_ms = 80;
         cfg.backoff.min_ack_backoff_ms = 10;

@@ -148,8 +148,10 @@ fn triangle_topology_prevents_infinite_loops_and_enforces_ttl() {
     assert!(c.pop_next_tx(t + 5_000).is_none());
 
     // TTL=1 packet is processed locally but NEVER forwarded.
-    let mut ttl1_cfg = MeshConfig::default();
-    ttl1_cfg.default_ttl = 1;
+    let ttl1_cfg = MeshConfig {
+        default_ttl: 1,
+        ..MeshConfig::default()
+    };
     let mut d = MeshNode::new(DeviceIdentity::generate("D"), ttl1_cfg);
     d.announce(t);
     let ttl1_pkt = d.pop_next_tx(t).unwrap().packet;

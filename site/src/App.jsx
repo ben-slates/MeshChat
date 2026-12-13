@@ -316,13 +316,18 @@ export default function App() {
 
           <div className="glass-card overflow-hidden rounded-3xl p-2 shadow-[0_25px_80px_-20px_rgba(99,102,241,0.35)]">
             <video
-              src="./meshchat-launch.mp4"
-              poster="./meshchat-poster.jpg"
+              src={`${import.meta.env.BASE_URL}meshchat-launch.mp4`}
+              poster={`${import.meta.env.BASE_URL}meshchat-poster.jpg`}
               controls
               playsInline
-              preload="metadata"
+              preload="auto"
               className="aspect-video w-full rounded-2xl bg-[#09090B] object-cover"
-            />
+            >
+              Your browser cannot play the video.{' '}
+              <a href={`${import.meta.env.BASE_URL}meshchat-launch.mp4`} className="text-cyan-300 underline">
+                Open or download the MP4
+              </a>.
+            </video>
           </div>
         </div>
       </section>

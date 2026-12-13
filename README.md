@@ -8,7 +8,7 @@ Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop messaging for
 
 ## Download
 
-Download the signed Android APK (`MeshChat.apk`) from [GitHub Releases](https://github.com/ben-slates/MeshChat/releases/tag/v1.0.0).
+Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features, QR download, and the launch video.
 
 ---
 

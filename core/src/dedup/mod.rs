@@ -2,7 +2,7 @@
 
 use crate::identity::DeviceId;
 use crate::packet::MessageId;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 
 /// Cache key combining sender and message ID so one sender cannot shadow another's message IDs.
 pub type DedupKey = (DeviceId, MessageId);
@@ -35,9 +35,9 @@ impl DedupCache {
         self.generation = self.generation.wrapping_add(1);
         let gen = self.generation;
 
-        if self.index.contains_key(&key) {
+        if let Entry::Occupied(mut entry) = self.index.entry(key) {
             // Refresh recency by updating generation and pushing a fresh marker.
-            self.index.insert(key, gen);
+            entry.insert(gen);
             self.order.push_back(key);
             self.compact_if_needed();
             return true;

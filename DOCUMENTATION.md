@@ -1,6 +1,6 @@
 # MeshChat — Complete Engineering Documentation (A–Z)
 
-> **Version:** 0.1.0 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)  
+> **Version:** 1.0.0 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
 > **Stack:** Shared Rust Core (`meshchat-core`) + UniFFI 0.28 (`meshchat-ffi`) + Native Android Kotlin / Jetpack Compose (`android/`)  
 > **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
 > **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
@@ -23,6 +23,7 @@
 12. [Automated Test & Verification Matrix](#12-automated-test--verification-matrix)
 13. [Security Threat Model & Attack Mitigation Matrix](#13-security-threat-model--attack-mitigation-matrix)
 14. [Build, Cross-Compilation & Troubleshooting Playbook](#14-build-cross-compilation--troubleshooting-playbook)
+15. [Static Landing Page & GitHub Pages Deployment](#15-static-landing-page--github-pages-deployment)
 
 ---
 
@@ -146,6 +147,15 @@ flowchart LR
 | `android/app/src/main/java/uniffi/meshchat_ffi/meshchat_ffi.kt` | Kotlin | Auto-generated UniFFI JNA bindings |
 | `android/app/src/main/jniLibs/{arm64-v8a,x86_64}/libmeshchat_ffi.so` | ELF | Stripped release Rust native libraries (`733 KB` / `848 KB`) |
 | `android/app/src/main/res/{drawable,mipmap-anydpi-v26}/*` | XML | Adaptive vector launcher icon (`ic_launcher`, `ic_launcher_round`) |
+| `site/package.json` / `site/package-lock.json` | JSON | Static landing-page build dependencies and reproducible npm lockfile |
+| `site/vite.config.js` | JavaScript | Vite + React + Tailwind build with `/MeshChat/` Pages base path |
+| `site/src/App.jsx` | JSX | Responsive landing page, latest-release lookup, APK links, QR, and launch video |
+| `site/src/components/MeshPhoneMockup.jsx` | JSX | Responsive animated Android chat mockup and interactive feature-step phone |
+| `site/src/components/QrDownloadModal.jsx` | JSX | Download QR code and modal |
+| `site/src/index.css` | CSS | Dark theme, glass cards, hero glow, and typography |
+| `site/public/meshchat-launch.mp4` | MP4 | 20-second, 1920×1080 launch video served as a static asset |
+| `site/public/meshchat-poster.jpg` | JPEG | Launch-video poster image |
+| `.github/workflows/deploy-pages.yml` | YAML | Builds `site/` and deploys `site/dist/` to GitHub Pages |
 
 ### 2.2 Core Dependencies
 
@@ -664,3 +674,47 @@ cp app/build/outputs/apk/debug/app-debug.apk ~/Desktop/MeshChat.apk
 - **Phones on Android 8–11 not finding each other:** Android ≤ 11 requires both **Location permission** AND the system **Location (GPS) toggle** to be ON for BLE scanning to return results.
 - **Aggressive OEM Battery Killers (Xiaomi/Oppo/Vivo/Samsung):** Disable battery optimization for MeshChat so `MeshForegroundService` can maintain continuous BLE GATT relay links with the screen off.
 - **Stale Identity after Reinstall:** Use **Settings → Clear Identity & Reset Keys** to regenerate fresh Ed25519 + X25519 keys cleanly.
+
+---
+
+## 15. Static Landing Page & GitHub Pages Deployment
+
+The public product site is hosted at <https://ben-slates.github.io/MeshChat/>. It is a **static site**: GitHub Pages serves the generated HTML, CSS, JavaScript, images, and MP4 directly; there is no application server or site-specific backend. The source uses React, Vite, Tailwind CSS, Framer Motion, Lucide, and `qrcode`, then compiles into static assets in `site/dist/`.
+
+### 15.1 Local Development and Build
+
+```bash
+cd site
+npm ci
+npm run dev       # local Vite development server
+npm run build     # production files in site/dist/
+npm run preview   # preview the production build locally
+```
+
+`site/vite.config.js` sets the base URL to `/MeshChat/`, which is required for a project Pages site. Files in `site/public/` are copied to the root of `dist/`. Do not commit `site/node_modules/` or `site/dist/`; they are ignored and the Pages workflow rebuilds `dist/` from source.
+
+### 15.2 Automatic GitHub Pages Workflow
+
+`.github/workflows/deploy-pages.yml` runs on pushes to `main` that change `site/**` or the workflow itself, and can also be started manually with `workflow_dispatch`. It installs Node.js 22 dependencies with `npm ci`, runs `npm run build`, uploads `site/dist/` as the Pages artifact, and deploys it using the `github-pages` environment. The repository's Pages build source must be set to **GitHub Actions**. Subsequent qualifying pushes deploy automatically.
+
+Check workflow and Pages status with GitHub CLI:
+
+```bash
+gh workflow list
+gh run list --workflow deploy-pages.yml
+gh run view <run-id>
+gh api repos/ben-slates/MeshChat/pages
+```
+
+### 15.3 Release Downloads and Video
+
+The landing page requests `https://api.github.com/repos/ben-slates/MeshChat/releases/latest` to show the current release tag, release page, APK size, and APK asset URL. Download buttons use the latest release APK asset when available, with `https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk` as the fallback. The QR code encodes the direct APK URL. These network requests belong to the website; they do not change the Android app's offline-only permission model.
+
+The video player uses `meshchat-launch.mp4` and `meshchat-poster.jpg` through Vite's `import.meta.env.BASE_URL`. The MP4 is H.264/AAC, 1920×1080, and approximately 20 seconds long. When replacing either file, keep its name stable or update `site/src/App.jsx`, then rebuild and verify the production output before pushing.
+
+### 15.4 Troubleshooting
+
+- **Pages shows an old build:** inspect the latest `deploy-pages.yml` run; only `main` pushes touching `site/**` or the workflow trigger automatic deployment.
+- **Blank page or missing assets:** preserve `base: '/MeshChat/'` in Vite and use `import.meta.env.BASE_URL` for root-level public assets.
+- **Video does not load:** verify both files exist in `site/dist/`, the published video URL returns successfully, and the browser supports H.264/AAC MP4 playback. The video element has native controls and a fallback link.
+- **APK details are stale:** the page uses GitHub's public latest-release API; if that API is unavailable, the direct latest-download URL remains the fallback. Confirm the latest release contains an `.apk` asset.
