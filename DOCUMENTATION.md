@@ -1,6 +1,6 @@
 # MeshChat — Complete Engineering Documentation (A–Z)
 
-> **Version:** 1.0.0 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
+> **App Version:** 1.0.1 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
 > **Stack:** Shared Rust Core (`meshchat-core`) + UniFFI 0.28 (`meshchat-ffi`) + Native Android Kotlin / Jetpack Compose (`android/`)  
 > **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
 > **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
@@ -24,6 +24,7 @@
 13. [Security Threat Model & Attack Mitigation Matrix](#13-security-threat-model--attack-mitigation-matrix)
 14. [Build, Cross-Compilation & Troubleshooting Playbook](#14-build-cross-compilation--troubleshooting-playbook)
 15. [Static Landing Page & GitHub Pages Deployment](#15-static-landing-page--github-pages-deployment)
+16. [Requested Feature Coverage Audit](#16-requested-feature-coverage-audit)
 
 ---
 
@@ -718,3 +719,45 @@ The video player uses `meshchat-launch.mp4` and `meshchat-poster.jpg` through Vi
 - **Blank page or missing assets:** preserve `base: '/MeshChat/'` in Vite and use `import.meta.env.BASE_URL` for root-level public assets.
 - **Video does not load:** verify both files exist in `site/dist/`, the published video URL returns successfully, and the browser supports H.264/AAC MP4 playback. The video element has native controls and a fallback link.
 - **APK details are stale:** the page uses GitHub's public latest-release API; if that API is unavailable, the direct latest-download URL remains the fallback. Confirm the latest release contains an `.apk` asset.
+
+---
+
+## 16. Requested Feature Coverage Audit
+
+This table records the Android implementation found in the repository source, not a feature roadmap or a claim that every item in a product wish list is complete. **Implemented** means there is an Android UI and/or execution path; **Partial** means only a subset exists or the Rust protocol is present without a complete Android flow; **Not implemented** means no user-facing implementation was found during the source scan. Recheck this table when the corresponding code changes.
+
+| Area | Requested capability | Source audit status | Current implementation / gap |
+|---|---|---|---|
+| Core messaging | One-to-one chat, delivery and read receipts | Implemented | BLE direct messages, ACK state, read-receipt control messages, and chat UI. |
+| Core messaging | Group rooms; host and join | Partial | Rust core/FFI has encrypted group primitives and join/send APIs; Android event handling currently discards `GroupMessageReceived`, and no complete room UI/host lifecycle is wired. |
+| Core messaging | Local message history (SQLite/Room) | Partial | Local messages/media/profiles are encrypted with Android Keystore AES-GCM in a JSON index and encrypted files; this is not SQLite/Room. |
+| Core messaging | Typing indicator and nearby/online status | Partial | Nearby discovery and peer last-seen/online-ish states exist; no typing-indicator protocol/UI was found. |
+| Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text edit and delete-for-everyone control messages exist; no reply threading or reaction feature found. |
+| Core messaging | Local message search | Partial | Chat-list filtering exists; no search within a conversation's message history found. |
+| Media and sharing | Images and voice notes over Bluetooth | Implemented | Compressed JPEG and recorded M4A voice notes are transported through BLE packet framing. |
+| Media and sharing | Generic files, transfer progress, resume after disconnect | Not implemented | BLE chunks currently provide packet transfer/reassembly; no file-picker transfer, persisted transfer state, progress/resume protocol found. |
+| Media and sharing | Image and voice compression | Partial | Image JPEG compression and voice-note M4A recording are present; no separate voice compression/transcoding pipeline was found. |
+| Media and sharing | Share contact card or saved GPS location pin | Partial | Profile QR sharing exists; no GPS/location-pin sharing flow found. |
+| Discovery and connection | Nearby scan shows usernames/avatars instead of MAC | Implemented | Mesh identity/profile metadata is displayed in nearby/chat UI; Bluetooth addresses are transport internals. |
+| Discovery and connection | QR code pairing / identity verification | Partial | QR profile payload and QR generation are implemented; the scan-to-verify/pairing flow is not confirmed by the current UI audit. |
+| Discovery and connection | Auto-reconnect to known peers | Partial | BLE scan/connect retries and known peer identity exist; no explicit durable reconnect policy or end-to-end device test documented. |
+| Discovery and connection | BLE discovery plus Classic Bluetooth transfer | Partial | Dual-role BLE GATT only; no Classic Bluetooth bulk-transfer transport found. |
+| Mesh networking | Multi-hop relay, store-and-forward, hop limit, dedup | Implemented | Rust routing core implements TTL-limited relaying, offline queueing, and bounded deduplication; Android transport is BLE GATT. |
+| Security and privacy | End-to-end encryption (ECDH, AES-GCM) | Partial | Current core uses X25519/HKDF and ChaCha20-Poly1305 for message AEAD (not AES-GCM); AES-GCM is used for local Android Keystore persistence. |
+| Security and privacy | Fingerprint or QR identity verification | Partial | Self-certifying device IDs/public keys and profile QR payload exist; explicit fingerprint-confirmation workflow was not found. |
+| Security and privacy | Self-destructing messages and anonymous mode | Not implemented | No expiry timer or no-account/anonymous mode found. |
+| Security and privacy | App lock with PIN or biometrics | Partial | Biometric/device-credential lock exists; app-specific PIN setup was not found. |
+| Security and privacy | Replay/spoofing protection with counters/signatures | Implemented | Signed identities/packets, replay window, and packet deduplication exist in the Rust core. |
+| Security and privacy | Block and mute users locally | Partial | A block-shaped control is present in the chat UI; a persistent block/mute policy that filters inbound messages was not confirmed. |
+| Quality of life | Foreground service and local notifications | Implemented | Foreground mesh service and message notifications are implemented. |
+| Quality of life | Dark mode, themes, profile photo and status | Partial | Dark theme and profile photo/bio are present; multiple themes and a richer status system were not found. |
+| Quality of life | Battery optimization settings | Not implemented | No user-facing battery-optimization guidance/intent found. |
+| Quality of life | Local backup/export or Bluetooth phone transfer | Not implemented | Identity export is internal to Keystore persistence; no user-driven backup/export/import flow found. |
+| Extras | Classroom/event announcement channel | Partial | Broadcast/group primitives exist in Rust; no complete Android announcement-channel UI was found. |
+| Extras | SOS broadcast | Not implemented | No SOS feature found. |
+| Extras | Offline games | Not implemented | No game implementation found. |
+| Extras | Signal-strength/distance indicator | Partial | BLE transport has RSSI-capable scan callbacks, but no approximate-distance display was found. |
+
+### 16.1 Conversation Deletion Added
+
+The chat list supports long-press selection followed by a confirmation dialog and **Delete chat**. Deletion removes that conversation's messages, unread badge, and locally persisted media on this device; it does not send a deletion command to the other person's device. The chat is hidden from the list until a new message arrives. History remains encrypted at rest and the hidden-chat marker is persisted in the encrypted history index.

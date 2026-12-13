@@ -21,6 +21,7 @@ data class LoadedChatHistory(
     val unreadCounts: Map<String, Int>,
     val knownPeerNames: Map<String, String>,
     val peerProfiles: Map<String, PeerProfileUiModel>,
+    val hiddenChatIds: Set<String>,
 )
 
 /**
@@ -68,6 +69,7 @@ class ChatHistoryStore(context: Context) {
         unreadCounts: Map<String, Int>,
         knownPeerNames: Map<String, String>,
         peerProfiles: Map<String, PeerProfileUiModel>,
+        hiddenChatIds: Set<String>,
     ) {
         runCatching {
             val trimmed = if (messages.size > MAX_PERSISTED_MESSAGES) {
@@ -125,12 +127,17 @@ class ChatHistoryStore(context: Context) {
                 )
             }
 
+            val hiddenChatsArr = JSONArray().apply {
+                hiddenChatIds.forEach(::put)
+            }
+
             val root = JSONObject().apply {
-                put("v", 2)
+                put("v", 3)
                 put("messages", msgArr)
                 put("unread", unreadObj)
                 put("peers", peersObj)
                 put("profiles", profilesArr)
+                put("hiddenChats", hiddenChatsArr)
             }
 
             val encrypted = encryptBytes(root.toString().toByteArray(Charsets.UTF_8))
@@ -152,7 +159,7 @@ class ChatHistoryStore(context: Context) {
 
     fun load(): LoadedChatHistory {
         if (!indexFile.exists()) {
-            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap())
+            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptySet())
         }
         return runCatching {
             val plain = decryptBytes(indexFile.readBytes())
@@ -230,8 +237,15 @@ class ChatHistoryStore(context: Context) {
                 )
             }
 
-            LoadedChatHistory(messages, unread, peers, profiles)
-        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap()))
+            val hiddenChats = buildSet {
+                val hiddenArr = root.optJSONArray("hiddenChats") ?: JSONArray()
+                for (i in 0 until hiddenArr.length()) {
+                    hiddenArr.optString(i).takeIf(String::isNotBlank)?.let(::add)
+                }
+            }
+
+            LoadedChatHistory(messages, unread, peers, profiles, hiddenChats)
+        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptySet()))
     }
 
     fun clearAll() {

@@ -285,15 +285,15 @@ fun WelcomeSetupScreen(
     }
 }
 
-/** Tab 1 (Default): WhatsApp-style Chats List */
+/** Tab 1 (Default): WhatsApp-style Chats List with long-press conversation selection. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatsTab(
     state: MeshUiState,
     onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
     onOpenContactInfo: (peerIdHex: String) -> Unit,
+    onDeleteChat: (chatId: String) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-
     data class ChatRow(
         val id: String,
         val title: String,
@@ -302,6 +302,10 @@ fun ChatsTab(
         val lastMsg: ChatMessageUiModel?,
         val unreadCount: Int,
     )
+
+    var query by remember { mutableStateOf("") }
+    var selectedChatId by remember { mutableStateOf<String?>(null) }
+    var chatPendingDelete by remember { mutableStateOf<ChatRow?>(null) }
 
     val peerMap = state.peers.associateBy { it.deviceIdHex }
     val allChatIds = (state.peers.map { it.deviceIdHex } + state.messages.map { it.chatId }).distinct()
@@ -322,7 +326,40 @@ fun ChatsTab(
         ChatRow(cid, title, sub, false, last, unread)
     }
         .sortedByDescending { it.lastMsg?.timestampMs ?: 0L }
+        .filterNot { it.id in state.hiddenChatIds }
         .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+
+    val selectedChat = allRows.firstOrNull { it.id == selectedChatId }
+
+    chatPendingDelete?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { chatPendingDelete = null },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Delete chat with ${chat.title}?", color = MeshColors.PrimaryText) },
+            text = {
+                Text(
+                    "This removes the conversation, unread count, and saved photos/voice notes from this device. It does not delete messages on the other person's phone.",
+                    color = MeshColors.SecondaryText,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { chatPendingDelete = null }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteChat(chat.id)
+                        selectedChatId = null
+                        chatPendingDelete = null
+                    },
+                ) {
+                    Text("Delete chat", color = MeshColors.Error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -360,6 +397,30 @@ fun ChatsTab(
             }
         }
 
+        if (selectedChat != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${selectedChat.title} selected",
+                    color = MeshColors.PrimaryText,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = { chatPendingDelete = selectedChat }) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete selected chat", tint = MeshColors.Error)
+                }
+                IconButton(onClick = { selectedChatId = null }) {
+                    Icon(Icons.Default.Close, contentDescription = "Cancel chat selection", tint = MeshColors.SecondaryText)
+                }
+            }
+        }
+
         if (allRows.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -370,12 +431,23 @@ fun ChatsTab(
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(allRows) { row ->
+            items(allRows, key = { it.id }) { row ->
                 val avatarBytes = state.peerProfiles[row.id]?.photoBytes
+                val isSelected = row.id == selectedChatId
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenChat(row.id, row.title, row.subtitle, row.isGroup) }
+                        .combinedClickable(
+                            onClick = {
+                                if (selectedChatId != null) {
+                                    selectedChatId = if (isSelected) null else row.id
+                                } else {
+                                    onOpenChat(row.id, row.title, row.subtitle, row.isGroup)
+                                }
+                            },
+                            onLongClick = { selectedChatId = row.id },
+                        )
+                        .background(if (isSelected) MeshColors.PrimaryAccent.copy(alpha = 0.12f) else Color.Transparent)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

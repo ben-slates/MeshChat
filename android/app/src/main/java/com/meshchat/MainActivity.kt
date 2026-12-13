@@ -493,6 +493,7 @@ private fun MeshChatRoot(
                         activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
                     onOpenContactInfo = { peerId -> contactInfoPeerId = peerId },
+                    onDeleteChat = vm::deleteConversation,
                 )
                 1 -> NearbyTab(
                     state = state,

@@ -90,6 +90,7 @@ data class MeshUiState(
     val peerProfiles: Map<String, PeerProfileUiModel> = emptyMap(),
     val messages: List<ChatMessageUiModel> = emptyList(),
     val unreadCounts: Map<String, Int> = emptyMap(),
+    val hiddenChatIds: Set<String> = emptySet(),
     val activeChatId: String? = null,
     val isAppForeground: Boolean = true,
     val isChatVisible: Boolean = true,
@@ -154,7 +155,8 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             if (loaded.messages.isNotEmpty() ||
                 loaded.unreadCounts.isNotEmpty() ||
                 loaded.knownPeerNames.isNotEmpty() ||
-                loaded.peerProfiles.isNotEmpty()
+                loaded.peerProfiles.isNotEmpty() ||
+                loaded.hiddenChatIds.isNotEmpty()
             ) {
                 _uiState.update { cur ->
                     val mergedMessages = (loaded.messages + cur.messages)
@@ -173,6 +175,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                         knownPeerNames = mergedNames,
                         peerProfiles = mergedProfiles,
                         unreadCounts = mergedUnread,
+                        hiddenChatIds = loaded.hiddenChatIds + cur.hiddenChatIds,
                     )
                 }
             }
@@ -190,6 +193,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     unreadCounts = cur.unreadCounts,
                     knownPeerNames = cur.knownPeerNames,
                     peerProfiles = cur.peerProfiles,
+                    hiddenChatIds = cur.hiddenChatIds,
                 )
             }
         }
@@ -364,6 +368,31 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             historyStore.deleteMedia(messageIdHex)
+        }
+        schedulePersistHistory()
+    }
+
+    /** Delete this conversation only on this device, including its persisted media and unread badge. */
+    fun deleteConversation(chatId: String) {
+        val removedMessageIds = _uiState.value.messages
+            .filter { it.chatId == chatId }
+            .map { it.messageIdHex }
+        val playingMessageId = _uiState.value.voicePlayback.playingMessageId
+        if (playingMessageId in removedMessageIds) {
+            voiceNotes.stopPlayback()
+            playbackTickerJob?.cancel()
+        }
+
+        _uiState.update { cur ->
+            cur.copy(
+                messages = cur.messages.filterNot { it.chatId == chatId },
+                unreadCounts = cur.unreadCounts - chatId,
+                hiddenChatIds = cur.hiddenChatIds + chatId,
+                voicePlayback = if (playingMessageId in removedMessageIds) VoicePlaybackSnapshot() else cur.voicePlayback,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            removedMessageIds.forEach(historyStore::deleteMedia)
         }
         schedulePersistHistory()
     }
@@ -609,7 +638,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 timestampMs = now,
                 status = MessageDeliveryState.SENDING,
             )
-            _uiState.update { it.copy(messages = it.messages + msg) }
+            _uiState.update {
+                it.copy(
+                    messages = it.messages + msg,
+                    hiddenChatIds = it.hiddenChatIds - chatId,
+                )
+            }
             schedulePersistHistory()
         }.onFailure { err ->
             _uiState.update { it.copy(statusText = "Send failed: ${err.message}") }
@@ -744,6 +778,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { cur ->
             var msgs = cur.messages
             var unread = cur.unreadCounts
+            var hiddenChats = cur.hiddenChatIds
             var names = cur.knownPeerNames + nameById
             var profiles = cur.peerProfiles
             for ((pid, prof) in incomingProfiles) {
@@ -828,6 +863,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             continue
                         }
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
+                        hiddenChats = hiddenChats - ev.fromHex
                         val uiKind = ev.kind.toUi()
                         val sender = names[ev.fromHex] ?: "Mesh User"
                         val bodyText = when (uiKind) {
@@ -883,6 +919,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 peerProfiles = profiles,
                 messages = msgs,
                 unreadCounts = unread,
+                hiddenChatIds = hiddenChats,
                 relayedPacketsCount = relayed,
                 statusText = status,
             )
