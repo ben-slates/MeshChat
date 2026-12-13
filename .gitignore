@@ -21,3 +21,7 @@ keystore.properties
 *.iml
 .DS_Store
 *~
+
+# Static landing page build artifacts
+/site/node_modules/
+/site/dist/

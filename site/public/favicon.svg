@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="meshBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0F14" />
+      <stop offset="100%" stop-color="#141B24" />
+    </linearGradient>
+    <linearGradient id="meshWave" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="26" fill="url(#meshBg)" />
+  <circle cx="54" cy="54" r="42" fill="#141B24" stroke="rgba(255,255,255,0.08)" stroke-width="1.5" />
+  <path d="M34,39 A24,24 0 0,0 34,69" fill="none" stroke="url(#meshWave)" stroke-width="4" stroke-linecap="round" />
+  <path d="M74,39 A24,24 0 0,1 74,69" fill="none" stroke="url(#meshWave)" stroke-width="4" stroke-linecap="round" />
+  <path d="M42,45 A14,14 0 0,0 42,63" fill="none" stroke="#20C997" stroke-width="4" stroke-linecap="round" />
+  <path d="M66,45 A14,14 0 0,1 66,63" fill="none" stroke="#20C997" stroke-width="4" stroke-linecap="round" />
+  <circle cx="54" cy="54" r="6" fill="#06B6D4" />
+</svg>
