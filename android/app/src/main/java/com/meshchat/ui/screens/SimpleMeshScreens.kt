@@ -1,5 +1,6 @@
 package com.meshchat.ui.screens
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,47 +14,171 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Stop
+import com.meshchat.media.QrCodeGenerator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.meshchat.media.QrCodeGenerator
-import com.meshchat.ui.components.*
-import com.meshchat.ui.state.*
-import com.meshchat.ui.theme.AppThemeMode
+import com.meshchat.ui.state.ChatMessageUiModel
+import com.meshchat.ui.state.MediaKindUi
+import com.meshchat.ui.state.MeshUiState
+import com.meshchat.ui.state.MeshViewModel
+import com.meshchat.ui.state.MessageDeliveryState
 import com.meshchat.ui.theme.MeshColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
-/** 1-Step Welcome Setup */
+private val avatarPalette = listOf(
+    Color(0xFF00A884),
+    Color(0xFF25D366),
+    Color(0xFF34B7F1),
+    Color(0xFF7E57C2),
+    Color(0xFFFF7043),
+    Color(0xFFEC407A),
+    Color(0xFF26A69A),
+)
+
+private fun avatarColorFor(key: String): Color =
+    avatarPalette[abs(key.hashCode()) % avatarPalette.size]
+
+private fun formatTime(ms: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+/** Reusable circular WhatsApp-style avatar with optional photo, initial, or group icon. */
+@Composable
+fun UserAvatar(
+    name: String,
+    isGroup: Boolean = false,
+    photoBytes: ByteArray? = null,
+    sizeDp: Int = 48,
+) {
+    val bmp = remember(photoBytes) {
+        photoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+    }
+    val bg = if (isGroup) MeshColors.PrimaryAccent else avatarColorFor(name)
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            bmp != null -> {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                )
+            }
+            isGroup -> {
+                Icon(Icons.Default.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.54f).dp))
+            }
+            else -> {
+                Text(
+                    text = name.trim().firstOrNull()?.uppercase() ?: "?",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (sizeDp * 0.42f).sp,
+                )
+            }
+        }
+    }
+}
+
+/** Warning banner shown at the top whenever Bluetooth permissions are missing or Bluetooth is OFF. */
+@Composable
+fun BluetoothAlertBanner(
+    hasBtPermissions: Boolean,
+    isBluetoothOn: Boolean,
+    onFixPermissions: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+) {
+    if (!hasBtPermissions) {
+        Surface(
+            color = MeshColors.Error.copy(alpha = 0.18f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onFixPermissions),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.BluetoothDisabled, contentDescription = null, tint = MeshColors.Error, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Bluetooth permission required — Tap to allow",
+                    color = MeshColors.PrimaryText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    } else if (!isBluetoothOn) {
+        Surface(
+            color = MeshColors.Warning.copy(alpha = 0.18f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onEnableBluetooth),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.BluetoothDisabled, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Bluetooth is OFF — Tap to turn ON",
+                    color = MeshColors.PrimaryText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** Clean 1-step Welcome Setup */
 @Composable
 fun WelcomeSetupScreen(
     hasBtPermissions: Boolean,
@@ -67,13 +192,12 @@ fun WelcomeSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MeshColors.Background)
-            .imePadding()
             .padding(28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(84.dp).clip(CircleShape).background(MeshColors.AccentSoft),
+            Modifier.size(84.dp).clip(CircleShape).background(MeshColors.PrimaryAccent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(44.dp))
@@ -82,7 +206,7 @@ fun WelcomeSetupScreen(
         Text("Welcome to MeshChat", color = MeshColors.PrimaryText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Private offline Bluetooth mesh messaging.\nSend encrypted messages, photos, files & voice notes with zero internet.",
+            "End-to-end encrypted offline chat over Bluetooth.\nSend messages, photos & voice notes across nearby phones with zero Wi-Fi or Internet.",
             color = MeshColors.SecondaryText,
             fontSize = 14.sp,
         )
@@ -113,7 +237,7 @@ fun WelcomeSetupScreen(
                     !isBluetoothOn -> "Turn On Bluetooth & Continue"
                     else -> "Continue"
                 },
-                color = Color.White,
+                color = MeshColors.Background,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
             )
@@ -121,7 +245,7 @@ fun WelcomeSetupScreen(
     }
 }
 
-/** Screen 1: Chats Tab — Recent Conversations (Direct + Groups), Unread Badges, Search */
+/** Tab 1 (Default): WhatsApp-style Chats List */
 @Composable
 fun ChatsTab(
     state: MeshUiState,
@@ -129,321 +253,208 @@ fun ChatsTab(
 ) {
     var query by remember { mutableStateOf("") }
 
-    data class ConvItem(
+    data class ChatRow(
         val id: String,
         val title: String,
         val subtitle: String,
         val isGroup: Boolean,
-        val isOnline: Boolean,
-        val isMultiHop: Boolean,
         val lastMsg: ChatMessageUiModel?,
-        val unread: Int,
     )
 
-    val peerMap = state.peers.associateBy { it.deviceIdHex }
-    val convIds = LinkedHashSet<String>()
-    state.peers.forEach { convIds.add(it.deviceIdHex) }
-    state.savedContacts.forEach { convIds.add(it.deviceIdHex) }
-    state.groups.forEach { convIds.add(it.groupIdHex) }
+    val allRows = state.peers.map { p ->
+        val last = state.messages.lastOrNull { it.chatId == p.deviceIdHex }
+        val sub = if (p.hopCount == 0) "Direct Bluetooth" else "Via ${p.hopCount} relay phone(s)"
+        ChatRow(p.deviceIdHex, p.displayName, sub, false, last)
+    }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
 
-    val itemsList = convIds.mapNotNull { id ->
-        val group = state.groups.firstOrNull { it.groupIdHex == id }
-        val last = state.messages.lastOrNull { it.chatId == id }
-        val unread = state.unreadCounts[id] ?: 0
-        if (group != null) {
-            val preview = last?.let { "${it.senderName}: ${it.text}" } ?: "${group.memberIds.size} member(s) • Encrypted group"
-            ConvItem(group.groupIdHex, group.name, preview, true, state.connectedBtNeighbors > 0, false, last, unread)
-        } else {
-            val peer = peerMap[id]
-            val saved = state.savedContacts.firstOrNull { it.deviceIdHex == id }
-            val name = peer?.displayName ?: saved?.displayName ?: return@mapNotNull null
-            val defaultSub = when {
-                peer == null -> "Offline • Store-and-forward ready"
-                peer.hopCount == 0 -> "Direct Bluetooth • Nearby"
-                else -> "Via ${peer.hopCount} relay phone(s)"
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background),
+    ) {
+        // Sleek WhatsApp-style pill search bar
+        Surface(
+            color = MeshColors.CardSurface,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .height(44.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Search chats...", color = MeshColors.SecondaryText, fontSize = 15.sp)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
+                        cursorBrush = SolidColor(MeshColors.PrimaryAccent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
-            val preview = when (last?.kind) {
-                null -> defaultSub
-                MediaKindUi.IMAGE -> "📷 Photo"
-                MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
-                MediaKindUi.FILE -> "📎 ${last.fileName ?: "File"}"
-                MediaKindUi.TEXT -> last.text
-            }
-            ConvItem(id, name, preview, false, peer != null, (peer?.hopCount ?: 0) > 0, last, unread)
         }
-    }
-        .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-        .sortedByDescending { it.lastMsg?.timestampMs ?: if (it.isOnline) 1L else 0L }
 
-    Column(modifier = Modifier.fillMaxSize().background(MeshColors.Background)) {
-        SearchPill(query = query, placeholder = "Search conversations...", onQueryChange = { query = it })
-
-        if (itemsList.isEmpty()) {
+        if (allRows.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "No conversations yet.\nTurn on Bluetooth on nearby MeshChat devices or create an encrypted group in the Groups tab.",
+                    "No chats yet.\nTurn on Bluetooth on nearby phones — discovered people will appear here automatically.",
                     color = MeshColors.SecondaryText,
                     fontSize = 14.sp,
                 )
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(itemsList, key = { it.id }) { item ->
-                    val headerSub = when {
-                        item.isGroup -> "Encrypted Mesh Group"
-                        !item.isOnline -> "Offline • Messages will queue"
-                        item.isMultiHop -> "Multi-hop Bluetooth • Encrypted"
-                        else -> "Direct Bluetooth • Online"
+            items(allRows) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenChat(row.id, row.title, row.subtitle, row.isGroup) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UserAvatar(name = row.title, isGroup = row.isGroup, sizeDp = 50)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                row.title,
+                                color = MeshColors.PrimaryText,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            row.lastMsg?.let { m ->
+                                Text(
+                                    formatTime(m.timestampMs),
+                                    color = MeshColors.SecondaryText,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val last = row.lastMsg
+                            if (last != null && last.isOutgoing) {
+                                Icon(
+                                    imageVector = if (last.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
+                                    contentDescription = null,
+                                    tint = if (last.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            val preview = when {
+                                last == null -> row.subtitle
+                                last.kind == MediaKindUi.IMAGE -> "📷 Photo"
+                                last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
+                                else -> last.text
+                            }
+                            Text(
+                                preview,
+                                color = MeshColors.SecondaryText,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    ChatListItem(
-                        title = item.title,
-                        subtitle = item.subtitle,
-                        timestampMs = item.lastMsg?.timestampMs,
-                        unreadCount = item.unread,
-                        isOnline = item.isOnline,
-                        isMultiHop = item.isMultiHop,
-                        isGroup = item.isGroup,
-                        isOutgoingLast = item.lastMsg?.isOutgoing == true,
-                        lastStatus = item.lastMsg?.status,
-                        onClick = { onOpenChat(item.id, item.title, headerSub, item.isGroup) },
-                    )
                 }
+                HorizontalDivider(color = MeshColors.Divider, thickness = 0.5.dp, modifier = Modifier.padding(start = 80.dp))
             }
+        }
         }
     }
 }
 
-/** Screen 2: Groups Tab — Create, Join & Manage Encrypted Multi-Hop Groups */
+/** Tab 2: Nearby People & Mesh Status */
 @Composable
-fun GroupsTab(
+fun NearbyTab(
     state: MeshUiState,
-    onCreateGroup: (name: String, passphrase: String, members: List<String>) -> Unit,
-    onJoinGroup: (idHex: String, name: String, passphrase: String) -> Unit,
-    onOpenGroup: (MeshGroup) -> Unit,
+    onRefresh: () -> Unit,
+    onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
 ) {
-    var showCreate by remember { mutableStateOf(false) }
-    var showJoin by remember { mutableStateOf(false) }
-
-    if (showCreate) {
-        var gName by remember { mutableStateOf("") }
-        var gPass by remember { mutableStateOf("") }
-        val selected = remember { mutableStateListOf<String>() }
-        AlertDialog(
-            onDismissRequest = { showCreate = false },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Create Encrypted Group", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Group Name") }, singleLine = true)
-                    OutlinedTextField(value = gPass, onValueChange = { gPass = it }, label = { Text("Shared Group Passphrase") }, singleLine = true)
-                    if (state.peers.isNotEmpty()) {
-                        Text("Add nearby members:", color = MeshColors.SecondaryText, fontSize = 12.sp)
-                        state.peers.forEach { p ->
-                            val checked = p.deviceIdHex in selected
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    if (checked) selected.remove(p.deviceIdHex) else selected.add(p.deviceIdHex)
-                                },
-                            ) {
-                                Checkbox(checked = checked, onCheckedChange = {
-                                    if (it) selected.add(p.deviceIdHex) else selected.remove(p.deviceIdHex)
-                                })
-                                Text(p.displayName, color = MeshColors.PrimaryText, fontSize = 14.sp)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onCreateGroup(gName, gPass, selected.toList())
-                    showCreate = false
-                }) { Text("Create", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel", color = MeshColors.SecondaryText) } },
-        )
-    }
-
-    if (showJoin) {
-        var gId by remember { mutableStateOf("") }
-        var gName by remember { mutableStateOf("") }
-        var gPass by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showJoin = false },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Join Group by ID", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = gId, onValueChange = { gId = it }, label = { Text("Group ID (16 hex)") }, singleLine = true)
-                    OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Group Name") }, singleLine = true)
-                    OutlinedTextField(value = gPass, onValueChange = { gPass = it }, label = { Text("Shared Passphrase") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onJoinGroup(gId, gName, gPass)
-                    showJoin = false
-                }) { Text("Join", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { showJoin = false }) { Text("Cancel", color = MeshColors.SecondaryText) } },
-        )
-    }
-
-    Column(modifier = Modifier.fillMaxSize().background(MeshColors.Background).padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = { showCreate = true },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background)
+            .padding(16.dp),
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.GroupAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("New Group", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = { showJoin = true },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Join by ID", color = MeshColors.PrimaryAccent)
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(MeshColors.PrimaryAccent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = MeshColors.PrimaryAccent)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(state.statusText, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "${state.connectedBtNeighbors} direct BT link(s) • ${state.relayedPacketsCount} packets relayed",
+                        color = MeshColors.SecondaryText,
+                        fontSize = 12.sp,
+                    )
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MeshColors.PrimaryAccent)
+                }
             }
         }
 
         Spacer(Modifier.height(16.dp))
-        if (state.groups.isEmpty()) {
+        Text(
+            "DISCOVERED PEOPLE (${state.peers.size})",
+            color = MeshColors.SecondaryText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(8.dp))
+
+        if (state.peers.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "No groups yet.\nCreate an encrypted Bluetooth mesh group and share its Group ID + passphrase with members.",
+                    "Scanning for nearby MeshChat phones over Bluetooth...\nKeep Bluetooth ON on all phones.\nMulti-hop relays connect automatically.",
                     color = MeshColors.SecondaryText,
                     fontSize = 14.sp,
                 )
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.groups, key = { it.groupIdHex }) { g ->
-                    val last = state.messages.lastOrNull { it.chatId == g.groupIdHex }
-                    ChatListItem(
-                        title = g.name,
-                        subtitle = last?.text ?: "${g.memberIds.size} member(s) • ID: ${g.groupIdHex.take(8)}",
-                        timestampMs = last?.timestampMs,
-                        unreadCount = state.unreadCounts[g.groupIdHex] ?: 0,
-                        isOnline = state.connectedBtNeighbors > 0,
-                        isGroup = true,
-                        onClick = { onOpenGroup(g) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Screen 3: Contacts Tab — Live Bluetooth Discovery + Saved Contacts with Add/Remove & Search */
-@Composable
-fun ContactsTab(
-    state: MeshUiState,
-    onRefresh: () -> Unit,
-    onAddContact: (PeerUiModel) -> Unit,
-    onRemoveContact: (String) -> Unit,
-    onOpenChat: (chatId: String, title: String, subtitle: String) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    val savedIds = remember(state.savedContacts) { state.savedContacts.map { it.deviceIdHex }.toSet() }
-    val onlineMap = remember(state.peers) { state.peers.associateBy { it.deviceIdHex } }
-
-    val filteredNearby = state.peers.filter { query.isBlank() || it.displayName.contains(query, ignoreCase = true) }
-    val filteredSaved = state.savedContacts.filter { query.isBlank() || it.displayName.contains(query, ignoreCase = true) }
-
-    Column(modifier = Modifier.fillMaxSize().background(MeshColors.Background)) {
-        SearchPill(query = query, placeholder = "Search contacts & nearby devices...", onQueryChange = { query = it })
-
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("NEARBY VIA BLUETOOTH (${filteredNearby.size})", color = MeshColors.PrimaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Scan", tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            if (filteredNearby.isEmpty()) {
-                item {
-                    Text(
-                        "Scanning for nearby MeshChat phones (${state.connectedBtNeighbors} BLE link(s), ${state.relayedPacketsCount} relayed)...",
-                        color = MeshColors.SecondaryText,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
-            } else {
-                items(filteredNearby, key = { "nearby_${it.deviceIdHex}" }) { peer ->
-                    val isSaved = peer.deviceIdHex in savedIds
-                    val sub = if (peer.hopCount == 0) "Direct Bluetooth • Available" else "Multi-hop (${peer.hopCount} relay) • Available"
-                    Surface(
-                        color = MeshColors.CardSurface,
+                items(state.peers) { peer ->
+                    val sub = if (peer.hopCount == 0) "Direct Bluetooth • E2E Encrypted" else "Via ${peer.hopCount} relay phone(s) • E2E Encrypted"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenChat(peer.deviceIdHex, peer.displayName, sub) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenChat(peer.deviceIdHex, peer.displayName, sub, false) },
                     ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                ContactAvatar(name = peer.displayName, sizeDp = 44)
-                                OnlineIndicator(isOnline = true, isMultiHop = peer.hopCount > 0, sizeDp = 12)
-                            }
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            UserAvatar(name = peer.displayName, sizeDp = 46)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(peer.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(peer.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                                 Text(sub, color = MeshColors.PrimaryAccent, fontSize = 12.sp)
                             }
-                            IconButton(onClick = { if (isSaved) onRemoveContact(peer.deviceIdHex) else onAddContact(peer) }) {
-                                Icon(
-                                    if (isSaved) Icons.Default.PersonRemove else Icons.Default.PersonAdd,
-                                    contentDescription = if (isSaved) "Remove contact" else "Add contact",
-                                    tint = if (isSaved) MeshColors.Error else MeshColors.PrimaryAccent,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(10.dp))
-                Text("SAVED CONTACTS (${filteredSaved.size})", color = MeshColors.SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            if (filteredSaved.isEmpty()) {
-                item {
-                    Text("Tap the + icon on any nearby device to save them as a contact.", color = MeshColors.SecondaryText, fontSize = 13.sp)
-                }
-            } else {
-                items(filteredSaved, key = { "saved_${it.deviceIdHex}" }) { contact ->
-                    val peer = onlineMap[contact.deviceIdHex]
-                    val online = peer != null
-                    val sub = when {
-                        peer == null -> "Offline • Store-and-forward"
-                        peer.hopCount == 0 -> "Direct Bluetooth • Online"
-                        else -> "Via ${peer.hopCount} relay phone(s)"
-                    }
-                    Surface(
-                        color = MeshColors.CardSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenChat(contact.deviceIdHex, contact.displayName, sub) },
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                ContactAvatar(name = contact.displayName, sizeDp = 44)
-                                OnlineIndicator(isOnline = online, isMultiHop = (peer?.hopCount ?: 0) > 0, sizeDp = 12)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(contact.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text(sub, color = MeshColors.SecondaryText, fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { onRemoveContact(contact.deviceIdHex) }) {
-                                Icon(Icons.Default.PersonRemove, contentDescription = "Remove", tint = MeshColors.Error)
-                            }
                         }
                     }
                 }
@@ -452,164 +463,97 @@ fun ContactsTab(
     }
 }
 
-/** Screen 4: Calls Tab — Honest Transport Architecture Notice (Zero Fake Calling UI!) */
-@Composable
-fun CallsTab(onGoToChats: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().background(MeshColors.Background).padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(84.dp).clip(CircleShape).background(MeshColors.CardSurface).border(1.dp, MeshColors.CardBorder, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Default.Call, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(38.dp))
-        }
-        Spacer(Modifier.height(20.dp))
-        Text("Voice & Video Calls Unavailable", color = MeshColors.PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "MeshChat runs strictly over offline Bluetooth Low Energy (BLE GATT) multi-hop mesh without Wi-Fi or Internet. BLE GATT does not provide the real-time low-latency bandwidth required for live voice or video calling.",
-            color = MeshColors.SecondaryText,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-        )
-        Spacer(Modifier.height(22.dp))
-        Button(
-            onClick = onGoToChats,
-            shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MeshColors.PrimaryAccent),
-        ) {
-            Icon(Icons.Default.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Send Encrypted Voice Note Instead", color = Color.White, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-/** Individual & Group Chat Thread Screen (Reply, Forward, Copy, Delete, Photo, File, Voice Note) */
+/** WhatsApp-Style Chat Thread Screen (Text, Photos, Voice Notes, Blue Double-Ticks) */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatThreadScreen(
     chatId: String,
     title: String,
     subtitle: String,
     isGroup: Boolean,
-    groupMemberCount: Int,
-    isOnline: Boolean,
-    isMultiHop: Boolean,
     state: MeshUiState,
-    onSendText: (text: String, replyPreview: String?) -> Unit,
+    onSendText: (String) -> Unit,
     onPickImage: () -> Unit,
-    onPickFile: () -> Unit,
     onToggleVoiceRecord: () -> Unit,
     onPlayVoiceNote: (ByteArray) -> Unit,
-    onCopyMessage: (ChatMessageUiModel) -> Unit,
-    onDeleteMessage: (ChatMessageUiModel) -> Unit,
-    onForwardMessage: (msg: ChatMessageUiModel, targetId: String, targetIsGroup: Boolean) -> Unit,
-    onOpenGroupInfo: () -> Unit,
     onBack: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
-    var replyTarget by remember { mutableStateOf<ChatMessageUiModel?>(null) }
-    var forwardTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
-    var showAttachmentSheet by remember { mutableStateOf(false) }
-
     val threadMessages = state.messages.filter { it.chatId == chatId }
-    val dotColor = MeshColors.WallpaperDot
-
-    if (showAttachmentSheet) {
-        AttachmentPicker(
-            onDismiss = { showAttachmentSheet = false },
-            onPickImage = onPickImage,
-            onPickFile = onPickFile,
-            onRecordVoice = onToggleVoiceRecord,
-        )
-    }
-
-    val fwdMsg = forwardTargetMsg
-    if (fwdMsg != null) {
-        AlertDialog(
-            onDismissRequest = { forwardTargetMsg = null },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Forward Message To", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.peers.forEach { p ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                onForwardMessage(fwdMsg, p.deviceIdHex, false)
-                                forwardTargetMsg = null
-                            }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ContactAvatar(name = p.displayName, sizeDp = 34)
-                            Spacer(Modifier.width(10.dp))
-                            Text(p.displayName, color = MeshColors.PrimaryText, fontSize = 15.sp)
-                        }
-                    }
-                    state.groups.forEach { g ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                onForwardMessage(fwdMsg, g.groupIdHex, true)
-                                forwardTargetMsg = null
-                            }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ContactAvatar(name = g.name, isGroup = true, sizeDp = 34)
-                            Spacer(Modifier.width(10.dp))
-                            Text("${g.name} (Group)", color = MeshColors.PrimaryText, fontSize = 15.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { forwardTargetMsg = null }) { Text("Cancel", color = MeshColors.SecondaryText) } },
-        )
-    }
 
     Scaffold(
         containerColor = MeshColors.Background,
         contentWindowInsets = WindowInsets.statusBars,
         topBar = {
-            if (isGroup) {
-                GroupHeader(
-                    groupName = title,
-                    memberCount = groupMemberCount,
-                    onOpenGroupInfo = onOpenGroupInfo,
-                    onBack = onBack,
-                )
-            } else {
-                ConversationHeader(
-                    title = title,
-                    subtitle = subtitle,
-                    isOnline = isOnline,
-                    isMultiHop = isMultiHop,
-                    onBack = onBack,
-                )
-            }
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    }
+                },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        UserAvatar(name = title, isGroup = isGroup, sizeDp = 38)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(title, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                },
+            )
         },
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            // Subtle WhatsApp-style dark dot-grid wallpaper background
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val step = 42f
                 var y = step / 2f
                 while (y < size.height) {
                     var x = step / 2f
                     while (x < size.width) {
-                        drawCircle(color = dotColor, radius = 1.5f, center = Offset(x, y))
+                        drawCircle(
+                            color = Color(0xFF1A252D),
+                            radius = 1.6f,
+                            center = Offset(x, y),
+                        )
                         x += step
                     }
                     y += step
                 }
             }
 
-            Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Surface(color = MeshColors.CardSurface.copy(alpha = 0.94f), shape = RoundedCornerShape(10.dp)) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                // WhatsApp-style end-to-end encryption notice pill
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        color = MeshColors.CardSurface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("End-to-end encrypted with ChaCha20-Poly1305", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                            Text(
+                                "End-to-end encrypted. Relay phones cannot read this chat.",
+                                color = MeshColors.SecondaryText,
+                                fontSize = 11.sp,
+                            )
                         }
                     }
                 }
@@ -618,54 +562,191 @@ fun ChatThreadScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(threadMessages, key = { it.messageIdHex }) { msg ->
-                        MessageBubble(
-                            msg = msg,
-                            onPlayVoice = onPlayVoiceNote,
-                            onReply = { replyTarget = it },
-                            onForward = { forwardTargetMsg = it },
-                            onCopy = onCopyMessage,
-                            onDelete = onDeleteMessage,
-                        )
+                    items(threadMessages) { msg ->
+                        WhatsAppBubble(msg = msg, onPlayVoice = onPlayVoiceNote)
                     }
                 }
 
-                MessageInput(
-                    draft = draft,
-                    onDraftChange = { draft = it },
-                    replyTarget = replyTarget,
-                    onCancelReply = { replyTarget = null },
-                    isRecordingVoice = state.isRecordingVoice,
-                    onOpenAttachments = { showAttachmentSheet = true },
-                    onPickImage = onPickImage,
-                    onSendText = {
-                        onSendText(draft, replyTarget?.text)
-                        draft = ""
-                        replyTarget = null
-                    },
-                    onToggleVoiceRecord = onToggleVoiceRecord,
-                )
+                // Sleek WhatsApp-style bottom composer pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = MeshColors.CardSurface,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 16.dp, end = 4.dp),
+                        ) {
+                            Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        if (state.isRecordingVoice) "Recording voice note..." else "Message",
+                                        color = if (state.isRecordingVoice) MeshColors.Error else MeshColors.SecondaryText,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(MeshColors.PrimaryAccent),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            IconButton(onClick = onPickImage) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = "Send Photo", tint = MeshColors.SecondaryText)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    val hasText = draft.isNotBlank()
+                    IconButton(
+                        onClick = {
+                            if (hasText) {
+                                onSendText(draft)
+                                draft = ""
+                            } else {
+                                onToggleVoiceRecord()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (state.isRecordingVoice) MeshColors.Error else MeshColors.PrimaryAccent),
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                state.isRecordingVoice -> Icons.Default.Stop
+                                hasText -> Icons.AutoMirrored.Filled.Send
+                                else -> Icons.Default.Mic
+                            },
+                            contentDescription = "Send or Voice Note",
+                            tint = Color.White,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/** Screen 5: Settings Tab — Complete Settings Menu */
+@Composable
+private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> Unit) {
+    val bubbleShape = if (msg.isOutgoing) {
+        RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    } else {
+        RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (msg.isOutgoing) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
+            shape = bubbleShape,
+            modifier = Modifier.widthIn(min = 90.dp, max = 290.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                if (!msg.isOutgoing && msg.isGroup) {
+                    Text(
+                        msg.senderName,
+                        color = avatarColorFor(msg.senderName),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+
+                when (msg.kind) {
+                    MediaKindUi.TEXT -> {
+                        Text(msg.text, color = MeshColors.PrimaryText, fontSize = 15.sp)
+                    }
+                    MediaKindUi.IMAGE -> {
+                        val bmp = remember(msg.messageIdHex) {
+                            msg.mediaBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 230.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                            )
+                        } else {
+                            Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp)
+                        }
+                    }
+                    MediaKindUi.VOICE_NOTE -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { msg.mediaBytes?.let(onPlayVoice) }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).background(MeshColors.PrimaryAccent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("Tap to play", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    modifier = Modifier.align(Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!msg.isOutgoing && msg.hops > 0) {
+                        Text("Relayed (${msg.hops}h) • ", color = MeshColors.SecondaryText, fontSize = 10.sp)
+                    }
+                    Text(formatTime(msg.timestampMs), color = MeshColors.SecondaryText, fontSize = 10.sp)
+                    if (msg.isOutgoing) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (msg.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
+                            contentDescription = null,
+                            tint = if (msg.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Tab 3: Flagship WhatsApp-Style Settings Menu (Profile, QR, Fingerprint Lock, Privacy Policy) */
 @Composable
 fun SimpleSettingsTab(
     state: MeshUiState,
     onOpenEditProfile: () -> Unit,
     onToggleBiometricLock: (Boolean) -> Unit,
-    onToggleNotifications: (Boolean) -> Unit,
     onToggleBackground: (Boolean) -> Unit,
-    onSelectTheme: (AppThemeMode) -> Unit,
-    onOpenStorage: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
-    onOpenAbout: () -> Unit,
     onReset: () -> Unit,
 ) {
     var showQrDialog by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
     if (showQrDialog) {
@@ -675,49 +756,34 @@ fun SimpleSettingsTab(
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
             containerColor = MeshColors.CardSurface,
-            title = { Text("My Profile QR", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
+            title = {
+                Text("My Profile QR", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
+            },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     if (qrBitmap != null) {
                         Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) {
-                            Image(bitmap = qrBitmap, contentDescription = "Profile QR", modifier = Modifier.size(230.dp).padding(10.dp))
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "Profile QR Code",
+                                modifier = Modifier.size(230.dp).padding(10.dp),
+                            )
                         }
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(state.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Spacer(Modifier.height(2.dp))
                     Text(state.bio, color = MeshColors.SecondaryText, fontSize = 13.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { showQrDialog = false }) { Text("Done", color = MeshColors.PrimaryAccent) } },
-        )
-    }
-
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Choose Theme", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    AppThemeMode.entries.forEach { mode ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                onSelectTheme(mode)
-                                showThemeDialog = false
-                            }.padding(vertical = 8.dp),
-                        ) {
-                            RadioButton(selected = state.themeMode == mode, onClick = {
-                                onSelectTheme(mode)
-                                showThemeDialog = false
-                            })
-                            Spacer(Modifier.width(8.dp))
-                            Text(mode.label, color = MeshColors.PrimaryText, fontSize = 15.sp)
-                        }
-                    }
+            confirmButton = {
+                TextButton(onClick = { showQrDialog = false }) {
+                    Text("Done", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
                 }
             },
-            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("Close", color = MeshColors.SecondaryText) } },
         )
     }
 
@@ -726,70 +792,207 @@ fun SimpleSettingsTab(
             onDismissRequest = { showResetConfirm = false },
             containerColor = MeshColors.CardSurface,
             title = { Text("Clear Identity & Keys?", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = { Text("This wipes your local profile and generates brand-new encryption keys.", color = MeshColors.SecondaryText) },
-            confirmButton = { TextButton(onClick = { showResetConfirm = false; onReset() }) { Text("Clear", color = MeshColors.Error, fontWeight = FontWeight.Bold) } },
-            dismissButton = { TextButton(onClick = { showResetConfirm = false }) { Text("Cancel", color = MeshColors.SecondaryText) } },
+            text = {
+                Text(
+                    "This wipes your local profile and generates brand-new encryption keys. Existing peers will see you as a new contact.",
+                    color = MeshColors.SecondaryText,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    onReset()
+                }) {
+                    Text("Clear", color = MeshColors.Error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
+                }
+            },
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MeshColors.Background).verticalScroll(rememberScrollState())) {
-        ProfileCard(
-            displayName = state.displayName,
-            bio = state.bio,
-            photoBytes = state.profilePhotoBytes,
-            onEditProfile = onOpenEditProfile,
-            onShowQr = { showQrDialog = true },
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MeshColors.Background)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        // WhatsApp-style Profile Header Row (Tap to Edit Profile; QR icon on right)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenEditProfile)
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UserAvatar(
+                name = state.displayName,
+                photoBytes = state.profilePhotoBytes,
+                sizeDp = 62,
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    state.displayName,
+                    color = MeshColors.PrimaryText,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    state.bio,
+                    color = MeshColors.SecondaryText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { showQrDialog = true }) {
+                Icon(Icons.Default.QrCode2, contentDescription = "Share QR", tint = MeshColors.PrimaryAccent, modifier = Modifier.size(26.dp))
+            }
+        }
+
         HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp)
+        Spacer(Modifier.height(6.dp))
 
-        SettingsTile(Icons.Default.Person, "Profile", "Name, bio, and profile picture", onClick = onOpenEditProfile)
-        SettingsTile(Icons.Default.Fingerprint, "Fingerprint Lock", "Require biometric or PIN to open MeshChat", checked = state.biometricLockEnabled) {
-            onToggleBiometricLock(!state.biometricLockEnabled)
-        }
-        SettingsTile(Icons.Default.Notifications, "Message Notifications", "Alert with sound & vibration on incoming messages", checked = state.notificationsEnabled) {
-            onToggleNotifications(!state.notificationsEnabled)
-        }
-        SettingsTile(Icons.Default.NotificationsActive, "Bluetooth Mesh Relay", "Persistent foreground service • ${state.connectedBtNeighbors} link(s)", checked = state.foregroundServiceEnabled) {
-            onToggleBackground(!state.foregroundServiceEnabled)
-        }
-        SettingsTile(Icons.Default.DarkMode, "Theme", state.themeMode.label, onClick = { showThemeDialog = true })
-        SettingsTile(Icons.Default.Storage, "Storage & Data", "${state.messages.size} messages • ${state.cacheSizeKb} KB cache", onClick = onOpenStorage)
-        SettingsTile(Icons.Default.Policy, "Privacy Policy", "Zero servers, zero internet, ChaCha20-Poly1305", onClick = onOpenPrivacyPolicy)
-        SettingsTile(Icons.Default.Info, "About MeshChat", "v0.1.0 • Bluetooth Multi-Hop Mesh (TTL 7)", onClick = onOpenAbout)
-
-        HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 6.dp))
-        SettingsTile(
-            icon = Icons.Default.DeleteOutline,
-            title = "Clear Identity & Reset Keys",
-            subtitle = "Wipe local profile and generate new encryption keys",
-            tint = MeshColors.Error,
-            onClick = { showResetConfirm = true },
+        SettingsNavRow(
+            icon = Icons.Default.Person,
+            title = "Profile",
+            subtitle = "Edit display name, bio, and profile photo",
+            onClick = onOpenEditProfile,
         )
+
+        SettingsToggleRow(
+            icon = Icons.Default.Fingerprint,
+            title = "Fingerprint Lock",
+            subtitle = "Require fingerprint or screen lock when opening MeshChat",
+            checked = state.biometricLockEnabled,
+            onCheckedChange = onToggleBiometricLock,
+        )
+
+        SettingsToggleRow(
+            icon = Icons.Default.NotificationsActive,
+            title = "Background Mesh Relay",
+            subtitle = "Keep Bluetooth relay active with a persistent notification",
+            checked = state.foregroundServiceEnabled,
+            onCheckedChange = onToggleBackground,
+        )
+
+        SettingsNavRow(
+            icon = Icons.Default.Policy,
+            title = "Privacy Policy",
+            subtitle = "Zero servers, zero internet, ChaCha20-Poly1305 E2E encryption",
+            onClick = onOpenPrivacyPolicy,
+        )
+
+        HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+
+        // Compact Mesh Telemetry Card
+        Surface(
+            color = MeshColors.CardSurface,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .border(0.5.dp, MeshColors.CardBorder, RoundedCornerShape(14.dp)),
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        "ChaCha20-Poly1305 • Up to 7 Bluetooth Hops",
+                        color = MeshColors.PrimaryText,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        "${state.connectedBtNeighbors} direct BT link(s) • ${state.relayedPacketsCount} packet(s) relayed",
+                        color = MeshColors.SecondaryText,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showResetConfirm = true }
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MeshColors.Error, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(18.dp))
+            Column {
+                Text("Clear Identity & Reset Keys", color = MeshColors.Error, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Wipe local profile and generate new encryption keys", color = MeshColors.SecondaryText, fontSize = 12.sp)
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun SearchPill(query: String, placeholder: String, onQueryChange: (String) -> Unit) {
-    Surface(
-        color = MeshColors.CardSurface,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).height(44.dp),
+private fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
-            Icon(Icons.Default.Search, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text(placeholder, color = MeshColors.SecondaryText, fontSize = 15.sp)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
-                    cursorBrush = SolidColor(MeshColors.PrimaryAccent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        Icon(icon, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = MeshColors.PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp)
         }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MeshColors.SecondaryText)
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = MeshColors.PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MeshColors.SecondaryText, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MeshColors.PrimaryAccent,
+            ),
+        )
     }
 }

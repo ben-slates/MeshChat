@@ -44,9 +44,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
-            // Keep R8 minification disabled so JNA / UniFFI reflection & Compose resources stay intact
             isMinifyEnabled = false
             isShrinkResources = false
             val releaseConfig = signingConfigs.getByName("release")

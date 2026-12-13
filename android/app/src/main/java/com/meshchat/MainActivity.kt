@@ -4,8 +4,6 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -13,7 +11,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,8 +23,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -36,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,10 +43,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meshchat.security.BiometricLockHelper
-import com.meshchat.ui.components.BluetoothStatus
 import com.meshchat.ui.screens.*
 import com.meshchat.ui.state.MeshViewModel
-import com.meshchat.ui.theme.AppThemeMode
 import com.meshchat.ui.theme.MeshChatTheme
 import com.meshchat.ui.theme.MeshColors
 
@@ -61,10 +56,8 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0E171E")),
         )
         setContent {
-            val vm: MeshViewModel = viewModel()
-            val state by vm.uiState.collectAsState()
-            MeshChatTheme(mode = state.themeMode) {
-                MeshChatRoot(activity = this, vm = vm)
+            MeshChatTheme {
+                MeshChatRoot(activity = this)
             }
         }
     }
@@ -90,19 +83,20 @@ private data class ActiveChatTarget(
     val isGroup: Boolean,
 )
 
-private enum class SubScreen { NONE, EDIT_PROFILE, PRIVACY_POLICY, STORAGE, ABOUT, GROUP_INFO }
+private enum class SettingsSubScreen { NONE, EDIT_PROFILE, PRIVACY_POLICY }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MeshChatRoot(
     activity: FragmentActivity,
-    vm: MeshViewModel,
+    vm: MeshViewModel = viewModel(),
 ) {
     val state by vm.uiState.collectAsState()
-    var selectedTab by remember { mutableStateOf(0) } // 0=Chats, 1=Groups, 2=Contacts, 3=Calls, 4=Settings
+    var selectedTab by remember { mutableStateOf(0) }
     var activeChat by remember { mutableStateOf<ActiveChatTarget?>(null) }
-    var subScreen by remember { mutableStateOf(SubScreen.NONE) }
+    var subScreen by remember { mutableStateOf(SettingsSubScreen.NONE) }
 
+    // Biometric App Lock state
     var isUnlocked by remember { mutableStateOf(!state.biometricLockEnabled) }
     var biometricError by remember { mutableStateOf<String?>(null) }
 
@@ -112,6 +106,7 @@ private fun MeshChatRoot(
     fun checkBtPerms(): Boolean = btPerms.all {
         ContextCompat.checkSelfPermission(activity, it) == PackageManager.PERMISSION_GRANTED
     }
+
     fun checkBtEnabled(): Boolean = btManager?.adapter?.isEnabled == true
 
     var hasBtPermissions by remember { mutableStateOf(checkBtPerms()) }
@@ -123,15 +118,22 @@ private fun MeshChatRoot(
         )
     }
 
-    val enableBtLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    val enableBtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
         isBluetoothOn = checkBtEnabled()
-        if (hasBtPermissions && isBluetoothOn && state.hasIdentity) vm.ensureBluetoothMeshStarted()
+        if (hasBtPermissions && isBluetoothOn && state.hasIdentity) {
+            vm.ensureBluetoothMeshStarted()
+        }
     }
+
     fun promptEnableBluetooth() {
         runCatching { enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
     }
 
-    val btPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+    val btPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
         hasBtPermissions = results.values.all { it }
         isBluetoothOn = checkBtEnabled()
         if (hasBtPermissions) {
@@ -140,23 +142,24 @@ private fun MeshChatRoot(
         }
     }
 
-    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
         hasMicPermission = granted
         val open = activeChat
-        if (granted && open != null) vm.toggleVoiceRecording(open.id, open.isGroup)
+        if (granted && open != null) vm.toggleVoiceRecording(open.id)
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
         val open = activeChat
-        if (uri != null && open != null) vm.sendImageUri(open.id, uri, open.isGroup)
+        if (uri != null && open != null) vm.sendImageUri(open.id, uri)
     }
 
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val open = activeChat
-        if (uri != null && open != null) vm.sendFileUri(open.id, uri, open.isGroup)
-    }
-
-    val profilePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val profilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
         if (uri != null) vm.updateProfilePhoto(uri)
     }
 
@@ -169,17 +172,16 @@ private fun MeshChatRoot(
         )
     }
 
-    LaunchedEffect(activeChat) {
-        vm.setOpenChat(activeChat?.id)
-    }
-
+    // Live Bluetooth ON/OFF state receiver
     DisposableEffect(activity) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
                     val on = checkBtEnabled()
                     isBluetoothOn = on
-                    if (on && checkBtPerms() && state.hasIdentity) vm.ensureBluetoothMeshStarted()
+                    if (on && checkBtPerms() && state.hasIdentity) {
+                        vm.ensureBluetoothMeshStarted()
+                    }
                 }
             }
         }
@@ -187,16 +189,23 @@ private fun MeshChatRoot(
         onDispose { runCatching { activity.unregisterReceiver(receiver) } }
     }
 
+    // On app open/resume: check Bluetooth permissions + ON state, and trigger fingerprint lock if enabled
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, state.biometricLockEnabled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasBtPermissions = checkBtPerms()
                 isBluetoothOn = checkBtEnabled()
-                if (!hasBtPermissions) btPermLauncher.launch(btPerms)
-                else if (!isBluetoothOn) promptEnableBluetooth()
-                else if (state.hasIdentity) vm.ensureBluetoothMeshStarted()
-                if (state.biometricLockEnabled && !isUnlocked) triggerBiometricUnlock()
+                if (!hasBtPermissions) {
+                    btPermLauncher.launch(btPerms)
+                } else if (!isBluetoothOn) {
+                    promptEnableBluetooth()
+                } else if (state.hasIdentity) {
+                    vm.ensureBluetoothMeshStarted()
+                }
+                if (state.biometricLockEnabled && !isUnlocked) {
+                    triggerBiometricUnlock()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -204,11 +213,17 @@ private fun MeshChatRoot(
     }
 
     LaunchedEffect(state.hasIdentity, hasBtPermissions, isBluetoothOn) {
-        if (state.hasIdentity && hasBtPermissions && isBluetoothOn) vm.ensureBluetoothMeshStarted()
+        if (state.hasIdentity && hasBtPermissions && isBluetoothOn) {
+            vm.ensureBluetoothMeshStarted()
+        }
     }
 
+    // Fingerprint Lock Gate
     if (state.hasIdentity && state.biometricLockEnabled && !isUnlocked) {
-        BiometricLockScreen(errorText = biometricError, onUnlockClick = { triggerBiometricUnlock() })
+        BiometricLockScreen(
+            errorText = biometricError,
+            onUnlockClick = { triggerBiometricUnlock() },
+        )
         return
     }
 
@@ -226,93 +241,49 @@ private fun MeshChatRoot(
         return
     }
 
-    BackHandler(enabled = subScreen != SubScreen.NONE) { subScreen = SubScreen.NONE }
-    BackHandler(enabled = subScreen == SubScreen.NONE && activeChat != null) { activeChat = null }
-    BackHandler(enabled = subScreen == SubScreen.NONE && activeChat == null && selectedTab != 0) { selectedTab = 0 }
+    // Clean Android Back navigation across sub-screens, chat threads, and tabs
+    BackHandler(enabled = subScreen != SettingsSubScreen.NONE) { subScreen = SettingsSubScreen.NONE }
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat != null) { activeChat = null }
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat == null && selectedTab != 0) {
+        selectedTab = 0
+    }
 
     when (subScreen) {
-        SubScreen.EDIT_PROFILE -> {
+        SettingsSubScreen.EDIT_PROFILE -> {
             EditProfileScreen(
                 state = state,
-                onPickPhoto = { profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onPickPhoto = {
+                    profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
                 onSave = vm::updateProfile,
-                onBack = { subScreen = SubScreen.NONE },
+                onBack = { subScreen = SettingsSubScreen.NONE },
             )
             return
         }
-        SubScreen.PRIVACY_POLICY -> {
-            PrivacyPolicyScreen(onBack = { subScreen = SubScreen.NONE })
+        SettingsSubScreen.PRIVACY_POLICY -> {
+            PrivacyPolicyScreen(onBack = { subScreen = SettingsSubScreen.NONE })
             return
         }
-        SubScreen.STORAGE -> {
-            StorageSettingsScreen(
-                state = state,
-                onClearCache = vm::clearMediaCache,
-                onClearMessages = vm::clearAllMessages,
-                onBack = { subScreen = SubScreen.NONE },
-            )
-            return
-        }
-        SubScreen.ABOUT -> {
-            AboutMeshChatScreen(state = state, onBack = { subScreen = SubScreen.NONE })
-            return
-        }
-        SubScreen.GROUP_INFO -> {
-            val open = activeChat
-            val group = state.groups.firstOrNull { it.groupIdHex == open?.id }
-            if (group != null) {
-                GroupInfoScreen(
-                    group = group,
-                    state = state,
-                    onAddMember = { vm.addGroupMember(group.groupIdHex, it) },
-                    onRemoveMember = { vm.removeGroupMember(group.groupIdHex, it) },
-                    onDeleteGroup = {
-                        vm.deleteGroup(group.groupIdHex)
-                        subScreen = SubScreen.NONE
-                        activeChat = null
-                    },
-                    onBack = { subScreen = SubScreen.NONE },
-                )
-                return
-            } else {
-                subScreen = SubScreen.NONE
-            }
-        }
-        SubScreen.NONE -> Unit
+        SettingsSubScreen.NONE -> Unit
     }
 
     val openChat = activeChat
     if (openChat != null) {
-        val livePeer = state.peers.firstOrNull { it.deviceIdHex == openChat.id }
-        val liveGroup = state.groups.firstOrNull { it.groupIdHex == openChat.id }
         ChatThreadScreen(
             chatId = openChat.id,
-            title = liveGroup?.name ?: livePeer?.displayName ?: openChat.title,
+            title = openChat.title,
             subtitle = openChat.subtitle,
             isGroup = openChat.isGroup,
-            groupMemberCount = liveGroup?.memberIds?.size ?: 0,
-            isOnline = livePeer != null,
-            isMultiHop = (livePeer?.hopCount ?: 0) > 0,
             state = state,
-            onSendText = { text, reply -> vm.sendText(openChat.id, text, openChat.isGroup, reply) },
-            onPickImage = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            onPickFile = { filePicker.launch(arrayOf("*/*")) },
+            onSendText = { text -> vm.sendText(openChat.id, text) },
+            onPickImage = {
+                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
             onToggleVoiceRecord = {
-                if (hasMicPermission) vm.toggleVoiceRecording(openChat.id, openChat.isGroup)
+                if (hasMicPermission) vm.toggleVoiceRecording(openChat.id)
                 else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
             onPlayVoiceNote = vm::playVoiceNote,
-            onCopyMessage = { msg ->
-                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("MeshChat", msg.text))
-                Toast.makeText(activity, "Copied", Toast.LENGTH_SHORT).show()
-            },
-            onDeleteMessage = { msg -> vm.deleteMessage(msg.messageIdHex) },
-            onForwardMessage = { msg, targetId, targetIsGroup ->
-                vm.forwardMessage(msg, targetId, targetIsGroup)
-                Toast.makeText(activity, "Forwarded", Toast.LENGTH_SHORT).show()
-            },
-            onOpenGroupInfo = { subScreen = SubScreen.GROUP_INFO },
             onBack = { activeChat = null },
         )
         return
@@ -334,22 +305,19 @@ private fun MeshChatRoot(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            when (selectedTab) {
-                                0 -> "MeshChat"
-                                1 -> "Groups"
-                                2 -> "Contacts"
-                                3 -> "Calls"
-                                else -> "Settings"
-                            },
+                            "MeshChat",
                             color = MeshColors.PrimaryText,
                             fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.width(10.dp))
                         Box(
-                            Modifier.size(8.dp).clip(CircleShape).background(
-                                if (isBluetoothOn && hasBtPermissions) MeshColors.Success else MeshColors.Warning
-                            )
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isBluetoothOn && hasBtPermissions) MeshColors.Success else MeshColors.Warning
+                                )
                         )
                     }
                 },
@@ -364,6 +332,20 @@ private fun MeshChatRoot(
                 },
             )
         },
+        floatingActionButton = {
+            if (selectedTab == 0) {
+                FloatingActionButton(
+                    onClick = {
+                        selectedTab = 1
+                        vm.refreshDiscovery()
+                    },
+                    containerColor = MeshColors.PrimaryAccent,
+                    contentColor = Color.White,
+                ) {
+                    Icon(Icons.Default.Bluetooth, contentDescription = "Nearby People")
+                }
+            }
+        },
         bottomBar = {
             Column {
                 HorizontalDivider(color = MeshColors.Divider, thickness = 0.7.dp)
@@ -372,35 +354,21 @@ private fun MeshChatRoot(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats") },
-                        label = { Text("Chats", fontSize = 11.sp) },
+                        label = { Text("Chats", fontWeight = FontWeight.Medium) },
                         colors = navColors,
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Groups, contentDescription = "Groups") },
-                        label = { Text("Groups", fontSize = 11.sp) },
+                        icon = { Icon(Icons.Default.People, contentDescription = "Nearby") },
+                        label = { Text("Nearby (${state.peers.size})", fontWeight = FontWeight.Medium) },
                         colors = navColors,
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.People, contentDescription = "Contacts") },
-                        label = { Text("Contacts", fontSize = 11.sp) },
-                        colors = navColors,
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Default.Call, contentDescription = "Calls") },
-                        label = { Text("Calls", fontSize = 11.sp) },
-                        colors = navColors,
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 4,
-                        onClick = { selectedTab = 4 },
                         icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings", fontSize = 11.sp) },
+                        label = { Text("Settings", fontWeight = FontWeight.Medium) },
                         colors = navColors,
                     )
                 }
@@ -408,59 +376,51 @@ private fun MeshChatRoot(
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            BluetoothStatus(
+            BluetoothAlertBanner(
                 hasBtPermissions = hasBtPermissions,
                 isBluetoothOn = isBluetoothOn,
-                connectedLinks = state.connectedBtNeighbors,
                 onFixPermissions = { btPermLauncher.launch(btPerms) },
                 onEnableBluetooth = { promptEnableBluetooth() },
             )
             when (selectedTab) {
                 0 -> ChatsTab(
                     state = state,
-                    onOpenChat = { id, title, sub, isGroup -> activeChat = ActiveChatTarget(id, title, sub, isGroup) },
-                )
-                1 -> GroupsTab(
-                    state = state,
-                    onCreateGroup = vm::createGroup,
-                    onJoinGroup = vm::joinExistingGroup,
-                    onOpenGroup = { g ->
-                        activeChat = ActiveChatTarget(g.groupIdHex, g.name, "${g.memberIds.size} member(s)", isGroup = true)
+                    onOpenChat = { id, title, sub, isGroup ->
+                        activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
                 )
-                2 -> ContactsTab(
+                1 -> NearbyTab(
                     state = state,
                     onRefresh = vm::refreshDiscovery,
-                    onAddContact = vm::addContact,
-                    onRemoveContact = vm::removeContact,
-                    onOpenChat = { id, title, sub -> activeChat = ActiveChatTarget(id, title, sub, isGroup = false) },
+                    onOpenChat = { id, title, sub, isGroup ->
+                        activeChat = ActiveChatTarget(id, title, sub, isGroup)
+                    },
                 )
-                3 -> CallsTab(onGoToChats = { selectedTab = 0 })
                 else -> SimpleSettingsTab(
                     state = state,
-                    onOpenEditProfile = { subScreen = SubScreen.EDIT_PROFILE },
+                    onOpenEditProfile = { subScreen = SettingsSubScreen.EDIT_PROFILE },
                     onToggleBiometricLock = { enable ->
-                        if (enable && BiometricLockHelper.canAuthenticate(activity)) {
-                            BiometricLockHelper.authenticate(
-                                activity = activity,
-                                title = "Enable Fingerprint Lock",
-                                subtitle = "Confirm your fingerprint or screen lock",
-                                onSuccess = {
-                                    vm.setBiometricLockEnabled(true)
-                                    isUnlocked = true
-                                },
-                            )
+                        if (enable) {
+                            if (BiometricLockHelper.canAuthenticate(activity)) {
+                                BiometricLockHelper.authenticate(
+                                    activity = activity,
+                                    title = "Enable Fingerprint Lock",
+                                    subtitle = "Confirm your fingerprint or screen lock",
+                                    onSuccess = {
+                                        vm.setBiometricLockEnabled(true)
+                                        isUnlocked = true
+                                    },
+                                )
+                            } else {
+                                vm.setBiometricLockEnabled(false)
+                            }
                         } else {
                             vm.setBiometricLockEnabled(false)
                             isUnlocked = true
                         }
                     },
-                    onToggleNotifications = vm::setNotificationsEnabled,
                     onToggleBackground = vm::toggleForegroundService,
-                    onSelectTheme = vm::setThemeMode,
-                    onOpenStorage = { subScreen = SubScreen.STORAGE },
-                    onOpenPrivacyPolicy = { subScreen = SubScreen.PRIVACY_POLICY },
-                    onOpenAbout = { subScreen = SubScreen.ABOUT },
+                    onOpenPrivacyPolicy = { subScreen = SettingsSubScreen.PRIVACY_POLICY },
                     onReset = vm::resetIdentity,
                 )
             }

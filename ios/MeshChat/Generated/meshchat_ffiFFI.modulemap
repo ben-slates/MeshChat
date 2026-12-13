@@ -1,4 +1,0 @@
-module meshchat_ffiFFI {
-    header "meshchat_ffiFFI.h"
-    export *
-}

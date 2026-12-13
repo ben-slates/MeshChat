@@ -15,7 +15,6 @@ use thiserror::Error;
 const MEDIA_TAG_TEXT: u8 = 0x01;
 const MEDIA_TAG_IMAGE: u8 = 0x02;
 const MEDIA_TAG_VOICE_NOTE: u8 = 0x03;
-const MEDIA_TAG_FILE: u8 = 0x04;
 
 /// FFI-safe error type bridged to Kotlin exceptions via UniFFI.
 #[derive(Debug, Error, uniffi::Error)]
@@ -42,7 +41,6 @@ pub enum MediaKindFfi {
     Text,
     Image,
     VoiceNote,
-    File,
 }
 
 impl MediaKindFfi {
@@ -51,7 +49,6 @@ impl MediaKindFfi {
             Self::Text => MEDIA_TAG_TEXT,
             Self::Image => MEDIA_TAG_IMAGE,
             Self::VoiceNote => MEDIA_TAG_VOICE_NOTE,
-            Self::File => MEDIA_TAG_FILE,
         }
     }
 }
@@ -68,7 +65,6 @@ fn unwrap_media(plaintext: &[u8]) -> (MediaKindFfi, Vec<u8>) {
         Some(MEDIA_TAG_TEXT) => (MediaKindFfi::Text, plaintext[1..].to_vec()),
         Some(MEDIA_TAG_IMAGE) => (MediaKindFfi::Image, plaintext[1..].to_vec()),
         Some(MEDIA_TAG_VOICE_NOTE) => (MediaKindFfi::VoiceNote, plaintext[1..].to_vec()),
-        Some(MEDIA_TAG_FILE) => (MediaKindFfi::File, plaintext[1..].to_vec()),
         _ => (MediaKindFfi::Text, plaintext.to_vec()),
     }
 }
