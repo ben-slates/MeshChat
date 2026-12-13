@@ -47,6 +47,10 @@ class ChatHistoryStore(context: Context) {
     fun loadMedia(messageIdHex: String): ByteArray? =
         readEncryptedBlob(File(mediaDir, "${safeId(messageIdHex)}.enc"))
 
+    fun deleteMedia(messageIdHex: String) {
+        runCatching { File(mediaDir, "${safeId(messageIdHex)}.enc").delete() }
+    }
+
     fun savePeerAvatar(deviceIdHex: String, bytes: ByteArray?) {
         val target = File(avatarDir, "${safeId(deviceIdHex)}.enc")
         if (bytes == null || bytes.isEmpty()) {
@@ -87,6 +91,11 @@ class ChatHistoryStore(context: Context) {
                         put("out", m.isOutgoing)
                         put("grp", m.isGroup)
                         put("ts", m.timestampMs)
+                        put("delMs", m.deliveredAtMs)
+                        put("readMs", m.readAtMs)
+                        put("edited", m.isEdited)
+                        put("deleted", m.isDeleted)
+                        put("readSent", m.readReceiptSent)
                         put("status", m.status.name)
                         put("hops", m.hops)
                     }
@@ -173,6 +182,11 @@ class ChatHistoryStore(context: Context) {
                         isOutgoing = o.optBoolean("out", false),
                         isGroup = o.optBoolean("grp", false),
                         timestampMs = o.optLong("ts", 0L),
+                        deliveredAtMs = o.optLong("delMs", 0L),
+                        readAtMs = o.optLong("readMs", 0L),
+                        isEdited = o.optBoolean("edited", false),
+                        isDeleted = o.optBoolean("deleted", false),
+                        readReceiptSent = o.optBoolean("readSent", false),
                         status = status,
                         hops = o.optInt("hops", 0),
                     )

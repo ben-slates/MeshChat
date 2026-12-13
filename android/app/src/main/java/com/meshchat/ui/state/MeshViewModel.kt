@@ -29,7 +29,7 @@ import uniffi.meshchat_ffi.MediaKindFfi
 import uniffi.meshchat_ffi.MeshEngine
 import uniffi.meshchat_ffi.MeshEventFfi
 
-enum class MessageDeliveryState { SENDING, DELIVERED, RECEIVED }
+enum class MessageDeliveryState { SENDING, DELIVERED, READ, RECEIVED }
 
 enum class MediaKindUi { TEXT, IMAGE, VOICE_NOTE }
 
@@ -60,6 +60,11 @@ data class ChatMessageUiModel(
     val isOutgoing: Boolean,
     val isGroup: Boolean,
     val timestampMs: Long,
+    val deliveredAtMs: Long = 0L,
+    val readAtMs: Long = 0L,
+    val isEdited: Boolean = false,
+    val isDeleted: Boolean = false,
+    val readReceiptSent: Boolean = false,
     val status: MessageDeliveryState,
     val hops: Int = 0,
 )
@@ -87,6 +92,7 @@ data class MeshUiState(
     val unreadCounts: Map<String, Int> = emptyMap(),
     val activeChatId: String? = null,
     val isAppForeground: Boolean = true,
+    val isChatVisible: Boolean = true,
     val statusText: String = "Bluetooth Mesh Ready",
     val setupError: String? = null,
 ) {
@@ -261,31 +267,138 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setActiveChat(chatId: String?) {
-        var changedUnread = false
+    fun updateChatVisibility(activeChatId: String?, isForeground: Boolean, isUnlocked: Boolean) {
+        val visible = isForeground && isUnlocked
+        val toAckRead = ArrayList<String>()
+        var changed = false
+
         _uiState.update { cur ->
-            val updatedUnread = if (chatId != null && cur.unreadCounts.containsKey(chatId)) {
-                changedUnread = true
-                cur.unreadCounts - chatId
+            val updatedUnread = if (visible && activeChatId != null && cur.unreadCounts.containsKey(activeChatId)) {
+                changed = true
+                cur.unreadCounts - activeChatId
             } else {
                 cur.unreadCounts
             }
-            cur.copy(activeChatId = chatId, unreadCounts = updatedUnread)
+
+            val updatedMessages = if (visible && activeChatId != null) {
+                cur.messages.map { m ->
+                    if (m.chatId == activeChatId && !m.isOutgoing && !m.readReceiptSent) {
+                        toAckRead.add(m.messageIdHex)
+                        changed = true
+                        m.copy(readReceiptSent = true)
+                    } else {
+                        m
+                    }
+                }
+            } else {
+                cur.messages
+            }
+
+            cur.copy(
+                activeChatId = activeChatId,
+                isAppForeground = isForeground,
+                isChatVisible = visible,
+                unreadCounts = updatedUnread,
+                messages = updatedMessages,
+            )
         }
-        if (changedUnread) schedulePersistHistory()
+
+        if (visible && activeChatId != null && toAckRead.isNotEmpty()) {
+            sendReadReceipt(activeChatId, toAckRead)
+        }
+        if (changed || !isForeground) {
+            schedulePersistHistory()
+        }
     }
 
-    fun setAppForeground(foreground: Boolean) {
-        _uiState.update { cur ->
-            val active = cur.activeChatId
-            val updatedUnread = if (foreground && active != null && cur.unreadCounts.containsKey(active)) {
-                cur.unreadCounts - active
-            } else {
-                cur.unreadCounts
+    private fun sendControlJson(peerIdHex: String, obj: org.json.JSONObject) {
+        val eng = engine ?: return
+        val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                eng.sendDirectMedia(peerIdHex, MediaKindFfi.CONTROL, bytes, System.currentTimeMillis().toULong())
             }
-            cur.copy(isAppForeground = foreground, unreadCounts = updatedUnread)
         }
-        if (!foreground) schedulePersistHistory()
+    }
+
+    private fun sendReadReceipt(peerIdHex: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        val arr = org.json.JSONArray()
+        for (id in messageIds) arr.put(id)
+        val obj = org.json.JSONObject().apply {
+            put("op", "read")
+            put("ids", arr)
+        }
+        sendControlJson(peerIdHex, obj)
+    }
+
+    fun editMessage(chatId: String, messageIdHex: String, newText: String) {
+        val clean = newText.trim()
+        if (clean.isEmpty()) return
+        var applied = false
+        _uiState.update { cur ->
+            val updated = cur.messages.map { m ->
+                if (m.messageIdHex == messageIdHex && m.chatId == chatId && m.isOutgoing && !m.isDeleted && m.kind == MediaKindUi.TEXT) {
+                    applied = true
+                    m.copy(text = clean, isEdited = true)
+                } else {
+                    m
+                }
+            }
+            cur.copy(messages = updated)
+        }
+        if (applied) {
+            schedulePersistHistory()
+            val obj = org.json.JSONObject().apply {
+                put("op", "edit")
+                put("id", messageIdHex)
+                put("text", clean)
+            }
+            sendControlJson(chatId, obj)
+        }
+    }
+
+    fun deleteMessageForMe(messageIdHex: String) {
+        _uiState.update { cur ->
+            cur.copy(messages = cur.messages.filterNot { it.messageIdHex == messageIdHex })
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            historyStore.deleteMedia(messageIdHex)
+        }
+        schedulePersistHistory()
+    }
+
+    fun deleteMessageForEveryone(chatId: String, messageIdHex: String) {
+        var applied = false
+        _uiState.update { cur ->
+            val updated = cur.messages.map { m ->
+                if (m.messageIdHex == messageIdHex && m.chatId == chatId && m.isOutgoing && !m.isDeleted) {
+                    applied = true
+                    m.copy(
+                        kind = MediaKindUi.TEXT,
+                        text = "You deleted this message",
+                        mediaBytes = null,
+                        mediaDurationMs = 0L,
+                        isEdited = false,
+                        isDeleted = true,
+                    )
+                } else {
+                    m
+                }
+            }
+            cur.copy(messages = updated)
+        }
+        if (applied) {
+            viewModelScope.launch(Dispatchers.IO) {
+                historyStore.deleteMedia(messageIdHex)
+            }
+            schedulePersistHistory()
+            val obj = org.json.JSONObject().apply {
+                put("op", "delete")
+                put("id", messageIdHex)
+            }
+            sendControlJson(chatId, obj)
+        }
     }
 
     fun setPendingImageChat(chatId: String?) {
@@ -620,10 +733,13 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }
-                    MediaKindFfi.TEXT -> Unit
+                    MediaKindFfi.TEXT, MediaKindFfi.CONTROL -> Unit
                 }
             }
         }
+
+        val immediateReadsToSend = HashMap<String, MutableList<String>>()
+        val deletedMediaIds = ArrayList<String>()
 
         _uiState.update { cur ->
             var msgs = cur.messages
@@ -648,6 +764,69 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is MeshEventFfi.DirectMessageReceived -> {
                         if (ev.kind == MediaKindFfi.PROFILE) continue
+                        if (ev.kind == MediaKindFfi.CONTROL) {
+                            runCatching {
+                                val obj = org.json.JSONObject(String(ev.data, Charsets.UTF_8))
+                                val op = obj.optString("op")
+                                val now = System.currentTimeMillis()
+                                when (op) {
+                                    "read" -> {
+                                        val idsArr = obj.optJSONArray("ids") ?: org.json.JSONArray()
+                                        val readIds = HashSet<String>()
+                                        for (i in 0 until idsArr.length()) {
+                                            readIds.add(idsArr.optString(i))
+                                        }
+                                        if (readIds.isNotEmpty()) {
+                                            msgs = msgs.map { m ->
+                                                if (m.chatId == ev.fromHex && m.isOutgoing && m.messageIdHex in readIds) {
+                                                    m.copy(
+                                                        status = MessageDeliveryState.READ,
+                                                        deliveredAtMs = if (m.deliveredAtMs == 0L) now else m.deliveredAtMs,
+                                                        readAtMs = if (m.readAtMs == 0L) now else m.readAtMs,
+                                                    )
+                                                } else {
+                                                    m
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "edit" -> {
+                                        val targetId = obj.optString("id")
+                                        val newText = obj.optString("text", "").trim()
+                                        if (targetId.isNotEmpty() && newText.isNotEmpty()) {
+                                            msgs = msgs.map { m ->
+                                                if (m.messageIdHex == targetId && m.chatId == ev.fromHex && !m.isOutgoing && !m.isDeleted && m.kind == MediaKindUi.TEXT) {
+                                                    m.copy(text = newText, isEdited = true)
+                                                } else {
+                                                    m
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "delete" -> {
+                                        val targetId = obj.optString("id")
+                                        if (targetId.isNotEmpty()) {
+                                            msgs = msgs.map { m ->
+                                                if (m.messageIdHex == targetId && m.chatId == ev.fromHex && !m.isOutgoing) {
+                                                    deletedMediaIds.add(targetId)
+                                                    m.copy(
+                                                        kind = MediaKindUi.TEXT,
+                                                        text = "This message was deleted",
+                                                        mediaBytes = null,
+                                                        mediaDurationMs = 0L,
+                                                        isEdited = false,
+                                                        isDeleted = true,
+                                                    )
+                                                } else {
+                                                    m
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            continue
+                        }
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         val uiKind = ev.kind.toUi()
                         val sender = names[ev.fromHex] ?: "Mesh User"
@@ -656,6 +835,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             MediaKindUi.IMAGE -> "📷 Photo"
                             MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
                         }
+                        val isReadNow = cur.activeChatId == ev.fromHex && cur.isChatVisible
                         msgs = msgs + ChatMessageUiModel(
                             messageIdHex = ev.messageIdHex,
                             chatId = ev.fromHex,
@@ -667,18 +847,29 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             isOutgoing = false,
                             isGroup = false,
                             timestampMs = System.currentTimeMillis(),
+                            readReceiptSent = isReadNow,
                             status = MessageDeliveryState.RECEIVED,
                             hops = ev.hops.toInt(),
                         )
-                        if (cur.activeChatId != ev.fromHex || !cur.isAppForeground) {
+                        if (isReadNow) {
+                            immediateReadsToSend.getOrPut(ev.fromHex) { ArrayList() }.add(ev.messageIdHex)
+                        } else {
                             unread = unread + (ev.fromHex to ((unread[ev.fromHex] ?: 0) + 1))
+                            notifier.notifyMessage(sender, bodyText, ev.messageIdHex.hashCode())
                         }
-                        notifier.notifyMessage(sender, bodyText, ev.messageIdHex.hashCode())
                     }
                     is MeshEventFfi.GroupMessageReceived -> Unit
                     is MeshEventFfi.MessageAcknowledged -> {
+                        val now = System.currentTimeMillis()
                         msgs = msgs.map { m ->
-                            if (m.messageIdHex == ev.messageIdHex) m.copy(status = MessageDeliveryState.DELIVERED) else m
+                            if (m.messageIdHex == ev.messageIdHex) {
+                                m.copy(
+                                    status = if (m.status == MessageDeliveryState.READ) MessageDeliveryState.READ else MessageDeliveryState.DELIVERED,
+                                    deliveredAtMs = if (m.deliveredAtMs == 0L) now else m.deliveredAtMs,
+                                )
+                            } else {
+                                m
+                            }
                         }
                     }
                     is MeshEventFfi.PacketForwarded -> {
@@ -695,6 +886,14 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 relayedPacketsCount = relayed,
                 statusText = status,
             )
+        }
+        for ((pid, ids) in immediateReadsToSend) {
+            sendReadReceipt(pid, ids)
+        }
+        if (deletedMediaIds.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                for (id in deletedMediaIds) historyStore.deleteMedia(id)
+            }
         }
         // Automatically sync our E2E encrypted DP + bio to any newly discovered / updated peer
         for (p in peerList) {
@@ -714,7 +913,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         MediaKindFfi.TEXT -> MediaKindUi.TEXT
         MediaKindFfi.IMAGE -> MediaKindUi.IMAGE
         MediaKindFfi.VOICE_NOTE -> MediaKindUi.VOICE_NOTE
-        MediaKindFfi.PROFILE -> MediaKindUi.TEXT
+        MediaKindFfi.PROFILE, MediaKindFfi.CONTROL -> MediaKindUi.TEXT
     }
 
     override fun onCleared() {

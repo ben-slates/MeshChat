@@ -4,6 +4,8 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -99,8 +101,9 @@ private fun MeshChatRoot(
     var contactInfoPeerId by remember { mutableStateOf<String?>(null) }
     var subScreen by remember { mutableStateOf(SettingsSubScreen.NONE) }
 
-    // Biometric App Lock state
+    // Biometric App Lock & visibility state
     var isUnlocked by remember { mutableStateOf(!state.biometricLockEnabled) }
+    var isAppForeground by remember { mutableStateOf(true) }
     var biometricError by remember { mutableStateOf<String?>(null) }
     // Avoid re-locking when briefly leaving for our own system pickers/permission dialogs
     var suppressNextRelock by remember { mutableStateOf(false) }
@@ -212,13 +215,13 @@ private fun MeshChatRoot(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    vm.setAppForeground(false)
+                    isAppForeground = false
                     if (state.hasIdentity && state.biometricLockEnabled && !suppressNextRelock) {
                         isUnlocked = false
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    vm.setAppForeground(true)
+                    isAppForeground = true
                     suppressNextRelock = false
                     hasBtPermissions = checkBtPerms()
                     isBluetoothOn = checkBtEnabled()
@@ -241,8 +244,9 @@ private fun MeshChatRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(activeChat) {
-        vm.setActiveChat(activeChat?.id)
+    LaunchedEffect(activeChat, contactInfoPeerId, subScreen, isAppForeground, isUnlocked) {
+        val visibleChatId = if (contactInfoPeerId == null && subScreen == SettingsSubScreen.NONE) activeChat?.id else null
+        vm.updateChatVisibility(visibleChatId, isAppForeground, isUnlocked)
     }
 
     LaunchedEffect(state.hasIdentity, hasBtPermissions, isBluetoothOn) {
@@ -357,6 +361,14 @@ private fun MeshChatRoot(
             },
             onCancelVoiceRecord = vm::cancelVoiceRecording,
             onPlayVoiceNote = vm::togglePlayVoiceNote,
+            onEditMessage = { msgId, newText -> vm.editMessage(openChat.id, msgId, newText) },
+            onDeleteForMe = vm::deleteMessageForMe,
+            onDeleteForEveryone = { msgId -> vm.deleteMessageForEveryone(openChat.id, msgId) },
+            onCopyText = { text ->
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("MeshChat", text))
+                Toast.makeText(activity, "Message copied", Toast.LENGTH_SHORT).show()
+            },
             onOpenContactInfo = { contactInfoPeerId = openChat.id },
             onBack = {
                 vm.cancelVoiceRecording()

@@ -2,10 +2,12 @@ package com.meshchat.ui.screens
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,13 +25,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
@@ -52,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +89,29 @@ private fun avatarColorFor(key: String): Color =
 
 private fun formatTime(ms: Long): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+private fun formatFullTimestamp(ms: Long): String =
+    SimpleDateFormat("HH:mm:ss, dd MMM yyyy", Locale.getDefault()).format(Date(ms))
+
+/** WhatsApp 3-state delivery ticks: 1 gray (Sent), 2 gray (Delivered), 2 blue (Read). */
+@Composable
+fun DeliveryTicksIcon(
+    status: MessageDeliveryState,
+    sizeDp: Int = 15,
+) {
+    val icon = when (status) {
+        MessageDeliveryState.SENDING -> Icons.Default.Done
+        MessageDeliveryState.DELIVERED, MessageDeliveryState.READ -> Icons.Default.DoneAll
+        MessageDeliveryState.RECEIVED -> return
+    }
+    val tint = if (status == MessageDeliveryState.READ) MeshColors.ReadTickBlue else MeshColors.SecondaryText
+    Icon(
+        imageVector = icon,
+        contentDescription = status.name,
+        tint = tint,
+        modifier = Modifier.size(sizeDp.dp),
+    )
+}
 
 private fun formatDuration(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
@@ -381,17 +411,13 @@ fun ChatsTab(
                         Spacer(Modifier.height(3.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val last = row.lastMsg
-                            if (last != null && last.isOutgoing) {
-                                Icon(
-                                    imageVector = if (last.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
-                                    contentDescription = null,
-                                    tint = if (last.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
-                                    modifier = Modifier.size(15.dp),
-                                )
+                            if (last != null && last.isOutgoing && !last.isDeleted) {
+                                DeliveryTicksIcon(status = last.status, sizeDp = 15)
                                 Spacer(Modifier.width(4.dp))
                             }
                             val preview = when {
                                 last == null -> row.subtitle
+                                last.isDeleted -> last.text
                                 last.kind == MediaKindUi.IMAGE -> "📷 Photo"
                                 last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note (${formatDuration(last.mediaDurationMs)})"
                                 else -> last.text
@@ -540,7 +566,7 @@ fun NearbyTab(
 }
 
 /** WhatsApp-Style Chat Thread Screen (Text, Photos, Voice Notes, Blue Double-Ticks) */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatThreadScreen(
     chatId: String,
@@ -553,11 +579,19 @@ fun ChatThreadScreen(
     onToggleVoiceRecord: () -> Unit,
     onCancelVoiceRecord: () -> Unit,
     onPlayVoiceNote: (String, ByteArray) -> Unit,
+    onEditMessage: (String, String) -> Unit,
+    onDeleteForMe: (String) -> Unit,
+    onDeleteForEveryone: (String) -> Unit,
+    onCopyText: (String) -> Unit,
     onOpenContactInfo: () -> Unit,
     onBack: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
     var fullScreenImageBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var actionTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
+    var infoTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
+    var editTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
+    var deleteTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     val threadMessages = state.messages.filter { it.chatId == chatId }
     val listState = rememberLazyListState()
 
@@ -565,6 +599,218 @@ fun ChatThreadScreen(
         if (threadMessages.isNotEmpty()) {
             listState.animateScrollToItem(threadMessages.lastIndex)
         }
+    }
+
+    // 1. WhatsApp-style Message Action Menu (Click on any message -> Info, Edit, Delete, Copy, View Photo)
+    actionTargetMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { actionTargetMsg = null },
+            containerColor = MeshColors.CardSurface,
+            title = {
+                Text(
+                    if (msg.isOutgoing) "Your message" else msg.senderName,
+                    color = MeshColors.PrimaryText,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (msg.kind == MediaKindUi.IMAGE && !msg.isDeleted && msg.mediaBytes != null) {
+                        MessageActionRow(Icons.Default.PhotoSizeSelectLarge, "View full photo") {
+                            fullScreenImageBytes = msg.mediaBytes
+                            actionTargetMsg = null
+                        }
+                    }
+                    if (msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
+                        MessageActionRow(Icons.Default.ContentCopy, "Copy") {
+                            onCopyText(msg.text)
+                            actionTargetMsg = null
+                        }
+                    }
+                    MessageActionRow(Icons.Default.Info, "Info") {
+                        infoTargetMsg = msg
+                        actionTargetMsg = null
+                    }
+                    if (msg.isOutgoing && msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
+                        MessageActionRow(Icons.Default.Edit, "Edit") {
+                            editTargetMsg = msg
+                            actionTargetMsg = null
+                        }
+                    }
+                    MessageActionRow(Icons.Default.DeleteOutline, "Delete", tint = MeshColors.Error) {
+                        deleteTargetMsg = msg
+                        actionTargetMsg = null
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionTargetMsg = null }) {
+                    Text("Close", color = MeshColors.SecondaryText)
+                }
+            },
+        )
+    }
+
+    // 2. WhatsApp-style Message Info Dialog (Sent / Delivered / Read timestamps & ticks)
+    infoTargetMsg?.let { latestId ->
+        val liveMsg = threadMessages.firstOrNull { it.messageIdHex == latestId.messageIdHex } ?: latestId
+        AlertDialog(
+            onDismissRequest = { infoTargetMsg = null },
+            containerColor = MeshColors.CardSurface,
+            title = {
+                Text("Message info", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(
+                        color = if (liveMsg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = when {
+                                liveMsg.isDeleted -> liveMsg.text
+                                liveMsg.kind == MediaKindUi.IMAGE -> "📷 Photo"
+                                liveMsg.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note (${formatDuration(liveMsg.mediaDurationMs)})"
+                                else -> liveMsg.text
+                            },
+                            color = MeshColors.PrimaryText,
+                            fontSize = 14.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+
+                    if (liveMsg.isOutgoing) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DoneAll, contentDescription = null, tint = MeshColors.ReadTickBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Read", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(
+                                    if (liveMsg.readAtMs > 0L) formatFullTimestamp(liveMsg.readAtMs) else "Not read yet",
+                                    color = MeshColors.SecondaryText,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DoneAll, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Delivered", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(
+                                    if (liveMsg.deliveredAtMs > 0L) formatFullTimestamp(liveMsg.deliveredAtMs)
+                                    else if (liveMsg.status == MessageDeliveryState.DELIVERED || liveMsg.status == MessageDeliveryState.READ) formatFullTimestamp(liveMsg.timestampMs)
+                                    else "Pending delivery...",
+                                    color = MeshColors.SecondaryText,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Done, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Sent", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(formatFullTimestamp(liveMsg.timestampMs), color = MeshColors.SecondaryText, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("From: ${liveMsg.senderName}", color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Received: ${formatFullTimestamp(liveMsg.timestampMs)}", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                            Text(
+                                if (liveMsg.hops == 0) "Route: Direct Bluetooth BLE" else "Route: Relayed via ${liveMsg.hops} Bluetooth hop(s)",
+                                color = MeshColors.PrimaryAccent,
+                                fontSize = 12.sp,
+                            )
+                            Text("Security: ChaCha20-Poly1305 E2E Encrypted", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { infoTargetMsg = null }) {
+                    Text("OK", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+
+    // 3. Edit Message Dialog (updates both sender & recipient over E2E encrypted BLE)
+    editTargetMsg?.let { msg ->
+        var editedText by remember(msg.messageIdHex) { mutableStateOf(msg.text) }
+        AlertDialog(
+            onDismissRequest = { editTargetMsg = null },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Edit message", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editedText,
+                    onValueChange = { editedText = it },
+                    maxLines = 5,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedText.isNotBlank(),
+                    onClick = {
+                        onEditMessage(msg.messageIdHex, editedText)
+                        editTargetMsg = null
+                    },
+                ) {
+                    Text("Save", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editTargetMsg = null }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
+                }
+            },
+        )
+    }
+
+    // 4. WhatsApp-style Delete Dialog ("Delete for everyone" & "Delete for me")
+    deleteTargetMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetMsg = null },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Delete message?", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (msg.isOutgoing && !msg.isDeleted) {
+                        TextButton(
+                            onClick = {
+                                onDeleteForEveryone(msg.messageIdHex)
+                                deleteTargetMsg = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Delete for everyone", color = MeshColors.Error, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            onDeleteForMe(msg.messageIdHex)
+                            deleteTargetMsg = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete for me", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteTargetMsg = null }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
+                }
+            },
+        )
     }
 
     fullScreenImageBytes?.let { imgBytes ->
@@ -698,7 +944,7 @@ fun ChatThreadScreen(
                         WhatsAppBubble(
                             msg = msg,
                             playback = state.voicePlayback,
-                            onImageClick = { bytes -> fullScreenImageBytes = bytes },
+                            onBubbleClick = { actionTargetMsg = msg },
                             onToggleVoice = { bytes -> onPlayVoiceNote(msg.messageIdHex, bytes) },
                         )
                     }
@@ -853,10 +1099,32 @@ fun ChatThreadScreen(
 }
 
 @Composable
+private fun MessageActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = MeshColors.PrimaryText,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun WhatsAppBubble(
     msg: ChatMessageUiModel,
     playback: com.meshchat.media.VoicePlaybackSnapshot,
-    onImageClick: (ByteArray) -> Unit,
+    onBubbleClick: () -> Unit,
     onToggleVoice: (ByteArray) -> Unit,
 ) {
     val bubbleShape = if (msg.isOutgoing) {
@@ -872,7 +1140,13 @@ private fun WhatsAppBubble(
         Surface(
             color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
             shape = bubbleShape,
-            modifier = Modifier.widthIn(min = 120.dp, max = 290.dp),
+            modifier = Modifier
+                .widthIn(min = 120.dp, max = 290.dp)
+                .clip(bubbleShape)
+                .combinedClickable(
+                    onClick = onBubbleClick,
+                    onLongClick = onBubbleClick,
+                ),
         ) {
             Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                 if (!msg.isOutgoing && msg.isGroup) {
@@ -885,7 +1159,23 @@ private fun WhatsAppBubble(
                     Spacer(Modifier.height(2.dp))
                 }
 
-                when (msg.kind) {
+                if (msg.isDeleted) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Block,
+                            contentDescription = null,
+                            tint = MeshColors.SecondaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            msg.text,
+                            color = MeshColors.SecondaryText,
+                            fontSize = 14.sp,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
+                } else when (msg.kind) {
                     MediaKindUi.TEXT -> {
                         Text(msg.text, color = MeshColors.PrimaryText, fontSize = 15.sp)
                     }
@@ -901,8 +1191,7 @@ private fun WhatsAppBubble(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 120.dp, max = 240.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { msg.mediaBytes?.let(onImageClick) },
+                                    .clip(RoundedCornerShape(10.dp)),
                             )
                         } else {
                             Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp)
@@ -920,12 +1209,14 @@ private fun WhatsAppBubble(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .widthIn(min = 210.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { msg.mediaBytes?.let(onToggleVoice) }
                                 .padding(vertical = 4.dp),
                         ) {
                             Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(MeshColors.PrimaryAccent),
+                                Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MeshColors.PrimaryAccent)
+                                    .clickable { msg.mediaBytes?.let(onToggleVoice) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -978,18 +1269,16 @@ private fun WhatsAppBubble(
                     modifier = Modifier.align(Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!msg.isOutgoing && msg.hops > 0) {
+                    if (msg.isEdited && !msg.isDeleted) {
+                        Text("Edited • ", color = MeshColors.SecondaryText, fontSize = 10.sp)
+                    }
+                    if (!msg.isOutgoing && !msg.isDeleted && msg.hops > 0) {
                         Text("Relayed (${msg.hops}h) • ", color = MeshColors.SecondaryText, fontSize = 10.sp)
                     }
                     Text(formatTime(msg.timestampMs), color = MeshColors.SecondaryText, fontSize = 10.sp)
-                    if (msg.isOutgoing) {
+                    if (msg.isOutgoing && !msg.isDeleted) {
                         Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (msg.status == MessageDeliveryState.DELIVERED) Icons.Default.DoneAll else Icons.Default.Done,
-                            contentDescription = null,
-                            tint = if (msg.status == MessageDeliveryState.DELIVERED) MeshColors.ReadTickBlue else MeshColors.SecondaryText,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        DeliveryTicksIcon(status = msg.status, sizeDp = 14)
                     }
                 }
             }
