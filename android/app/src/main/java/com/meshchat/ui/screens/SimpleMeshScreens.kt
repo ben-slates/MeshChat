@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
@@ -685,7 +686,8 @@ fun ChatThreadScreen(
     subtitle: String,
     isGroup: Boolean,
     state: MeshUiState,
-    onSendText: (String) -> Unit,
+    onSendText: (String, ChatMessageUiModel?) -> Unit,
+    onReactToMessage: (messageId: String, emoji: String) -> Unit,
     onPickImage: () -> Unit,
     onToggleVoiceRecord: () -> Unit,
     onCancelVoiceRecord: () -> Unit,
@@ -703,6 +705,7 @@ fun ChatThreadScreen(
     var infoTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var editTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var deleteTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
+    var replyTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     val threadMessages = state.messages.filter { it.chatId == chatId }
     val listState = rememberLazyListState()
 
@@ -734,9 +737,29 @@ fun ChatThreadScreen(
                         }
                     }
                     if (msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
+                        MessageActionRow(Icons.AutoMirrored.Filled.Reply, "Reply") {
+                            replyTargetMsg = msg
+                            actionTargetMsg = null
+                        }
                         MessageActionRow(Icons.Default.ContentCopy, "Copy") {
                             onCopyText(msg.text)
                             actionTargetMsg = null
+                        }
+                    }
+                    if (!msg.isDeleted) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
+                                TextButton(onClick = {
+                                    onReactToMessage(msg.messageIdHex, emoji)
+                                    actionTargetMsg = null
+                                }) {
+                                    Text(emoji, fontSize = 20.sp)
+                                }
+                            }
                         }
                     }
                     MessageActionRow(Icons.Default.Info, "Info") {
@@ -1145,6 +1168,26 @@ fun ChatThreadScreen(
                     }
                 } else {
                     // Sleek WhatsApp-style bottom composer pill
+                    replyTargetMsg?.let { replied ->
+                        Surface(
+                            color = MeshColors.CardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                        ) {
+                            Row(
+                                Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Replying to ${replied.senderName}", color = MeshColors.PrimaryAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(replied.text.ifBlank { if (replied.kind == MediaKindUi.IMAGE) "Photo" else "Voice note" }, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { replyTargetMsg = null }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Cancel reply", tint = MeshColors.SecondaryText)
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1185,8 +1228,9 @@ fun ChatThreadScreen(
                         IconButton(
                             onClick = {
                                 if (hasText) {
-                                    onSendText(draft)
+                                    onSendText(draft, replyTargetMsg)
                                     draft = ""
+                                    replyTargetMsg = null
                                 } else {
                                     onToggleVoiceRecord()
                                 }
@@ -1268,6 +1312,19 @@ private fun WhatsAppBubble(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(2.dp))
+                }
+
+                if (msg.replyToMessageId != null) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                            Text(msg.replyToSender ?: "Replied message", color = MeshColors.PrimaryAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text(msg.replyToText.orEmpty(), color = MeshColors.PrimaryText.copy(alpha = 0.8f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
 
                 if (msg.isDeleted) {
@@ -1369,6 +1426,23 @@ private fun WhatsAppBubble(
                                     },
                                     color = MeshColors.SecondaryText,
                                     fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (msg.reactions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        msg.reactions.values.groupingBy { it }.eachCount().forEach { (emoji, count) ->
+                            Surface(color = Color.Black.copy(alpha = 0.22f), shape = CircleShape) {
+                                Text(
+                                    if (count > 1) "$emoji $count" else emoji,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontSize = 12.sp,
                                 )
                             }
                         }

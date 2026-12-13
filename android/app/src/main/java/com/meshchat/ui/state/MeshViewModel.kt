@@ -67,6 +67,10 @@ data class ChatMessageUiModel(
     val readReceiptSent: Boolean = false,
     val status: MessageDeliveryState,
     val hops: Int = 0,
+    val replyToMessageId: String? = null,
+    val replyToText: String? = null,
+    val replyToSender: String? = null,
+    val reactions: Map<String, String> = emptyMap(),
 )
 
 data class MeshUiState(
@@ -521,10 +525,53 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendText(chatId: String, text: String) {
+    fun sendText(
+        chatId: String,
+        text: String,
+        replyTo: ChatMessageUiModel? = null,
+    ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        sendMediaInternal(chatId, MediaKindFfi.TEXT, MediaKindUi.TEXT, clean.toByteArray(Charsets.UTF_8), clean)
+        if (replyTo == null) {
+            sendMediaInternal(chatId, MediaKindFfi.TEXT, MediaKindUi.TEXT, clean.toByteArray(Charsets.UTF_8), clean)
+        } else {
+            val payload = org.json.JSONObject().apply {
+                put("op", "message")
+                put("text", clean)
+                put("replyToId", replyTo.messageIdHex)
+                put("replyToText", replyTo.text.take(240))
+                put("replyToSender", replyTo.senderName.take(60))
+            }.toString().toByteArray(Charsets.UTF_8)
+            sendMediaInternal(
+                chatId,
+                MediaKindFfi.CONTROL,
+                MediaKindUi.TEXT,
+                payload,
+                clean,
+                replyToMessageId = replyTo.messageIdHex,
+                replyToText = replyTo.text.take(240),
+                replyToSender = replyTo.senderName.take(60),
+            )
+        }
+    }
+
+    fun reactToMessage(chatId: String, messageIdHex: String, emoji: String) {
+        if (emoji !in setOf("👍", "❤️", "😂", "😮", "😢", "🙏")) return
+        val localId = _uiState.value.deviceIdHex
+        if (localId.isBlank()) return
+        _uiState.update { cur ->
+            cur.copy(messages = cur.messages.map { msg ->
+                if (msg.chatId == chatId && msg.messageIdHex == messageIdHex) {
+                    msg.copy(reactions = msg.reactions + (localId to emoji))
+                } else msg
+            })
+        }
+        schedulePersistHistory()
+        sendControlJson(chatId, org.json.JSONObject().apply {
+            put("op", "react")
+            put("id", messageIdHex)
+            put("emoji", emoji)
+        })
     }
 
     fun sendImageUri(chatId: String, uri: Uri, onError: (String) -> Unit = {}) {
@@ -623,6 +670,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         data: ByteArray,
         displayText: String,
         durationMs: Long = 0L,
+        replyToMessageId: String? = null,
+        replyToText: String? = null,
+        replyToSender: String? = null,
     ) {
         val eng = engine ?: return
         val now = System.currentTimeMillis()
@@ -643,6 +693,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 isGroup = false,
                 timestampMs = now,
                 status = MessageDeliveryState.SENDING,
+                replyToMessageId = replyToMessageId,
+                replyToText = replyToText,
+                replyToSender = replyToSender,
             )
             _uiState.update {
                 it.copy(
@@ -811,6 +864,35 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                                 val op = obj.optString("op")
                                 val now = System.currentTimeMillis()
                                 when (op) {
+                                    "message" -> {
+                                        val text = obj.optString("text").trim()
+                                        if (text.isNotEmpty() && msgs.none { it.messageIdHex == ev.messageIdHex }) {
+                                            hiddenChats = hiddenChats - ev.fromHex
+                                            val isReadNow = cur.activeChatId == ev.fromHex && cur.isChatVisible
+                                            msgs = msgs + ChatMessageUiModel(
+                                                messageIdHex = ev.messageIdHex,
+                                                chatId = ev.fromHex,
+                                                senderName = names[ev.fromHex] ?: "Mesh User",
+                                                kind = MediaKindUi.TEXT,
+                                                text = text,
+                                                isOutgoing = false,
+                                                isGroup = false,
+                                                timestampMs = now,
+                                                readReceiptSent = isReadNow,
+                                                status = MessageDeliveryState.RECEIVED,
+                                                hops = ev.hops.toInt(),
+                                                replyToMessageId = obj.optString("replyToId").takeIf(String::isNotBlank),
+                                                replyToText = obj.optString("replyToText").takeIf(String::isNotBlank),
+                                                replyToSender = obj.optString("replyToSender").takeIf(String::isNotBlank),
+                                            )
+                                            if (isReadNow) {
+                                                immediateReadsToSend.getOrPut(ev.fromHex) { ArrayList() }.add(ev.messageIdHex)
+                                            } else {
+                                                unread = unread + (ev.fromHex to ((unread[ev.fromHex] ?: 0) + 1))
+                                                notifier.notifyMessage(names[ev.fromHex] ?: "Mesh User", text, ev.messageIdHex.hashCode())
+                                            }
+                                        }
+                                    }
                                     "read" -> {
                                         val idsArr = obj.optJSONArray("ids") ?: org.json.JSONArray()
                                         val readIds = HashSet<String>()
@@ -861,6 +943,17 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                                                 } else {
                                                     m
                                                 }
+                                            }
+                                        }
+                                    }
+                                    "react" -> {
+                                        val targetId = obj.optString("id")
+                                        val emoji = obj.optString("emoji")
+                                        if (targetId.isNotEmpty() && emoji in setOf("👍", "❤️", "😂", "😮", "😢", "🙏")) {
+                                            msgs = msgs.map { m ->
+                                                if (m.messageIdHex == targetId && m.chatId == ev.fromHex && !m.isDeleted) {
+                                                    m.copy(reactions = m.reactions + (ev.fromHex to emoji))
+                                                } else m
                                             }
                                         }
                                     }

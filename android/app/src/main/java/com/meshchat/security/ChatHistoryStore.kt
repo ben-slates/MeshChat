@@ -100,6 +100,10 @@ class ChatHistoryStore(context: Context) {
                         put("readSent", m.readReceiptSent)
                         put("status", m.status.name)
                         put("hops", m.hops)
+                        put("replyToId", m.replyToMessageId)
+                        put("replyToText", m.replyToText)
+                        put("replyToSender", m.replyToSender)
+                        put("reactions", JSONObject(m.reactions))
                     }
                 )
             }
@@ -196,6 +200,17 @@ class ChatHistoryStore(context: Context) {
                         readReceiptSent = o.optBoolean("readSent", false),
                         status = status,
                         hops = o.optInt("hops", 0),
+                        replyToMessageId = o.optString("replyToId").takeIf(String::isNotBlank),
+                        replyToText = o.optString("replyToText").takeIf(String::isNotBlank),
+                        replyToSender = o.optString("replyToSender").takeIf(String::isNotBlank),
+                        reactions = buildMap {
+                            val reactionObj = o.optJSONObject("reactions") ?: JSONObject()
+                            val keys = reactionObj.keys()
+                            while (keys.hasNext()) {
+                                val key = keys.next()
+                                reactionObj.optString(key).takeIf(String::isNotBlank)?.let { put(key, it) }
+                            }
+                        },
                     )
                 )
             }

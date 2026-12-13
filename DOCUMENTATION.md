@@ -732,7 +732,7 @@ This table records the Android implementation found in the repository source, no
 | Core messaging | Group rooms; host and join | Partial | Rust core/FFI has encrypted group primitives and join/send APIs; Android event handling currently discards `GroupMessageReceived`, and no complete room UI/host lifecycle is wired. |
 | Core messaging | Local message history (SQLite/Room) | Partial | Local messages/media/profiles are encrypted with Android Keystore AES-GCM in a JSON index and encrypted files; this is not SQLite/Room. |
 | Core messaging | Typing indicator and nearby/online status | Partial | Nearby discovery and peer last-seen/online-ish states exist; no typing-indicator protocol/UI was found. |
-| Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text edit and delete-for-everyone control messages exist; no reply threading or reaction feature found. |
+| Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text replies (with quoted sender/text), text edit, delete-for-everyone, and six emoji reactions are sent through the encrypted control channel. Reply is currently text-only; group-message UI is not wired. |
 | Core messaging | Local message search | Partial | Chat-list filtering exists; no search within a conversation's message history found. |
 | Media and sharing | Images and voice notes over Bluetooth | Implemented | Compressed JPEG and recorded M4A voice notes are transported through BLE packet framing. |
 | Media and sharing | Generic files, transfer progress, resume after disconnect | Not implemented | BLE chunks currently provide packet transfer/reassembly; no file-picker transfer, persisted transfer state, progress/resume protocol found. |
@@ -760,4 +760,6 @@ This table records the Android implementation found in the repository source, no
 
 ### 16.1 Conversation Deletion Added
 
-The chat list supports long-press selection followed by a confirmation dialog and **Delete chat**. Deletion removes that conversation's messages, unread badge, and locally persisted media on this device; it does not send a deletion command to the other person's device. The chat is hidden from the list until a new message arrives. History remains encrypted at rest and the hidden-chat marker is persisted in the encrypted history index.
+The chat list supports long-press selection and a WhatsApp-style **View contact / Delete chat** menu. Deletion removes that conversation's messages, unread badge, and locally persisted media on this device; it does not send a deletion command to the other person's device. The chat is hidden from the list until a new message arrives. History remains encrypted at rest and the hidden-chat marker is persisted in the encrypted history index.
+
+Text replies and reactions are available from the message action menu. Replies include a quoted text preview and are delivered in an E2E-encrypted control payload; reactions are limited to 👍, ❤️, 😂, 😮, 😢, and 🙏 and are synchronized to the other participant. These controls currently apply to one-to-one text conversations.

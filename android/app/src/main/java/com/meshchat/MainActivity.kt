@@ -346,7 +346,8 @@ private fun MeshChatRoot(
             subtitle = openChat.subtitle,
             isGroup = openChat.isGroup,
             state = state,
-            onSendText = { text -> vm.sendText(openChat.id, text) },
+            onSendText = { text, replyTo -> vm.sendText(openChat.id, text, replyTo) },
+            onReactToMessage = { messageId, emoji -> vm.reactToMessage(openChat.id, messageId, emoji) },
             onPickImage = {
                 suppressNextRelock = true
                 vm.setPendingImageChat(openChat.id)
