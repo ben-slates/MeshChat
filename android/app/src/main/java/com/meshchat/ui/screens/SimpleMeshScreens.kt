@@ -277,7 +277,10 @@ fun ChatsTab(
     val allRows = allChatIds.map { cid ->
         val peer = peerMap[cid]
         val last = state.messages.lastOrNull { it.chatId == cid }
-        val title = peer?.displayName ?: last?.senderName ?: "Mesh User"
+        val title = peer?.displayName
+            ?: state.knownPeerNames[cid]
+            ?: last?.takeIf { !it.isOutgoing }?.senderName
+            ?: "Mesh User"
         val sub = when {
             peer == null -> "Offline • Store & forward"
             peer.hopCount == 0 -> "Direct Bluetooth"

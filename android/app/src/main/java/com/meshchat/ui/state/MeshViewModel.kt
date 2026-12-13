@@ -10,6 +10,7 @@ import com.meshchat.media.ImageCompressor
 import com.meshchat.media.MessageNotifier
 import com.meshchat.media.VoiceNoteManager
 import com.meshchat.media.VoicePlaybackSnapshot
+import com.meshchat.security.ChatHistoryStore
 import com.meshchat.security.KeystoreIdentityStore
 import com.meshchat.service.MeshForegroundService
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.meshchat_ffi.MediaKindFfi
 import uniffi.meshchat_ffi.MeshEngine
 import uniffi.meshchat_ffi.MeshEventFfi
@@ -68,6 +71,7 @@ data class MeshUiState(
     val foregroundServiceEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
+    val knownPeerNames: Map<String, String> = emptyMap(),
     val messages: List<ChatMessageUiModel> = emptyList(),
     val unreadCounts: Map<String, Int> = emptyMap(),
     val activeChatId: String? = null,
@@ -93,6 +97,8 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceNotes = VoiceNoteManager(application.applicationContext)
     private val notifier = MessageNotifier(application.applicationContext)
     private val keystore = KeystoreIdentityStore(application.applicationContext)
+    private val historyStore = ChatHistoryStore(application.applicationContext)
+    private val persistMutex = Mutex()
     private val profilePrefs = application.getSharedPreferences("meshchat_profile", android.content.Context.MODE_PRIVATE)
     private val avatarFile = java.io.File(application.filesDir, "profile_avatar.jpg")
     private var engine: MeshEngine? = null
@@ -123,6 +129,43 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 runCatching { keystore.clearIdentity() }
                 _uiState.update { it.copy(hasIdentity = false) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = historyStore.load()
+            if (loaded.messages.isNotEmpty() || loaded.unreadCounts.isNotEmpty() || loaded.knownPeerNames.isNotEmpty()) {
+                _uiState.update { cur ->
+                    val mergedMessages = (loaded.messages + cur.messages)
+                        .distinctBy { it.messageIdHex }
+                        .sortedBy { it.timestampMs }
+                    val mergedNames = loaded.knownPeerNames + cur.knownPeerNames
+                    val mergedUnread = HashMap<String, Int>(loaded.unreadCounts).apply {
+                        for ((k, v) in cur.unreadCounts) {
+                            this[k] = (this[k] ?: 0) + v
+                        }
+                        cur.activeChatId?.let { remove(it) }
+                    }
+                    cur.copy(
+                        messages = mergedMessages,
+                        knownPeerNames = mergedNames,
+                        unreadCounts = mergedUnread,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun schedulePersistHistory() {
+        val snap = _uiState.value
+        if (!snap.hasIdentity) return
+        viewModelScope.launch(Dispatchers.IO) {
+            persistMutex.withLock {
+                val cur = _uiState.value
+                historyStore.saveIndex(
+                    messages = cur.messages,
+                    unreadCounts = cur.unreadCounts,
+                    knownPeerNames = cur.knownPeerNames,
+                )
             }
         }
     }
@@ -161,14 +204,17 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setActiveChat(chatId: String?) {
+        var changedUnread = false
         _uiState.update { cur ->
             val updatedUnread = if (chatId != null && cur.unreadCounts.containsKey(chatId)) {
+                changedUnread = true
                 cur.unreadCounts - chatId
             } else {
                 cur.unreadCounts
             }
             cur.copy(activeChatId = chatId, unreadCounts = updatedUnread)
         }
+        if (changedUnread) schedulePersistHistory()
     }
 
     fun setAppForeground(foreground: Boolean) {
@@ -181,6 +227,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             }
             cur.copy(isAppForeground = foreground, unreadCounts = updatedUnread)
         }
+        if (!foreground) schedulePersistHistory()
     }
 
     fun setPendingImageChat(chatId: String?) {
@@ -375,6 +422,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         runCatching {
             val msgId = eng.sendDirectMedia(chatId, ffiKind, data, now.toULong())
+            if (uiKind != MediaKindUi.TEXT) {
+                historyStore.saveMedia(msgId, data)
+            }
             val msg = ChatMessageUiModel(
                 messageIdHex = msgId,
                 chatId = chatId,
@@ -389,6 +439,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 status = MessageDeliveryState.SENDING,
             )
             _uiState.update { it.copy(messages = it.messages + msg) }
+            schedulePersistHistory()
         }.onFailure { err ->
             _uiState.update { it.copy(statusText = "Send failed: ${err.message}") }
         }
@@ -451,6 +502,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         stopAll()
         engine = null
         runCatching { keystore.clearIdentity() }
+        runCatching { historyStore.clearAll() }
         runCatching { avatarFile.delete() }
         profilePrefs.edit().clear().apply()
         _uiState.update { MeshUiState(hasIdentity = false) }
@@ -476,17 +528,21 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nameById = peerList.associate { it.deviceIdHex to it.displayName }
 
-        // Measure duration for any received voice notes before state update
+        // Measure duration & save incoming media to encrypted disk cache before updating UI state
         val durationsByMsgId = HashMap<String, Long>()
         for (ev in events) {
-            if (ev is MeshEventFfi.DirectMessageReceived && ev.kind == MediaKindFfi.VOICE_NOTE) {
-                durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
+            if (ev is MeshEventFfi.DirectMessageReceived && ev.kind != MediaKindFfi.TEXT) {
+                historyStore.saveMedia(ev.messageIdHex, ev.data)
+                if (ev.kind == MediaKindFfi.VOICE_NOTE) {
+                    durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
+                }
             }
         }
 
         _uiState.update { cur ->
             var msgs = cur.messages
             var unread = cur.unreadCounts
+            var names = cur.knownPeerNames + nameById
             var relayed = cur.relayedPacketsCount
             var status = cur.statusText
 
@@ -495,11 +551,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     is MeshEventFfi.PeerDiscovered -> {
                         val hopText = if (ev.hopCount.toInt() == 0) "direct" else "${ev.hopCount} hop(s)"
                         status = "Discovered ${ev.displayName} ($hopText)"
+                        names = names + (ev.deviceIdHex to ev.displayName)
                     }
                     is MeshEventFfi.DirectMessageReceived -> {
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         val uiKind = ev.kind.toUi()
-                        val sender = nameById[ev.fromHex] ?: "Mesh User"
+                        val sender = names[ev.fromHex] ?: "Mesh User"
                         val bodyText = when (uiKind) {
                             MediaKindUi.TEXT -> String(ev.data, Charsets.UTF_8)
                             MediaKindUi.IMAGE -> "📷 Photo"
@@ -537,11 +594,20 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             }
             cur.copy(
                 peers = peerList,
+                knownPeerNames = names,
                 messages = msgs,
                 unreadCounts = unread,
                 relayedPacketsCount = relayed,
                 statusText = status,
             )
+        }
+        if (events.any {
+                it is MeshEventFfi.DirectMessageReceived ||
+                    it is MeshEventFfi.MessageAcknowledged ||
+                    it is MeshEventFfi.PeerDiscovered
+            }
+        ) {
+            schedulePersistHistory()
         }
     }
 
