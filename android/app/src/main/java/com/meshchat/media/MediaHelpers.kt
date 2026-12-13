@@ -3,6 +3,8 @@ package com.meshchat.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -11,49 +13,117 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Compresses selected gallery images to compact JPEG bytes (<= 200 KB) for fast
- * end-to-end encrypted Bluetooth multi-hop transmission.
+ * Safely decodes (including HEIC/WebP/large 50MP camera photos with EXIF rotation) and
+ * compresses selected images to compact JPEG bytes (<= 32 KB) for reliable multi-hop BLE mesh delivery.
  */
 object ImageCompressor {
-    fun compressUriToJpeg(context: Context, uri: Uri, maxDim: Int = 720, maxBytes: Int = 80_000): ByteArray? {
-        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        val original = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
-        val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).toFloat())
-        val scaled = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                original,
-                (original.width * scale).toInt().coerceAtLeast(1),
-                (original.height * scale).toInt().coerceAtLeast(1),
-                true,
-            )
-        } else {
-            original
+    fun compressUriToJpeg(context: Context, uri: Uri, maxDim: Int = 640, maxBytes: Int = 32_000): ByteArray? {
+        val decoded = decodeSampledBitmap(context, uri, maxDim) ?: return null
+
+        var working = scaleToMaxDim(decoded, maxDim)
+        if (working !== decoded) decoded.recycle()
+
+        val out = ByteArrayOutputStream()
+        // First pass: quality step-down
+        for (pass in 0..1) {
+            var quality = 80
+            do {
+                out.reset()
+                working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                quality -= 12
+            } while (out.size() > maxBytes && quality >= 22)
+
+            if (out.size() <= maxBytes || pass == 1) break
+
+            // Second pass if still too large: downscale dimensions cleanly
+            val smaller = scaleToMaxDim(working, (maxOf(working.width, working.height) * 0.7f).toInt().coerceAtLeast(240))
+            if (smaller !== working) working.recycle()
+            working = smaller
         }
 
-        var quality = 78
-        val out = ByteArrayOutputStream()
-        do {
-            out.reset()
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            quality -= 12
-        } while (out.size() > maxBytes && quality >= 24)
+        working.recycle()
+        return out.toByteArray().takeIf { it.isNotEmpty() }
+    }
 
-        if (scaled !== original) scaled.recycle()
-        original.recycle()
-        return out.toByteArray()
+    private fun decodeSampledBitmap(context: Context, uri: Uri, targetMaxDim: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val api28 = runCatching {
+                val src = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val maxSide = maxOf(info.size.width, info.size.height)
+                    if (maxSide > targetMaxDim * 2) {
+                        val sample = (maxSide / (targetMaxDim * 2)).coerceAtLeast(1)
+                        decoder.setTargetSampleSize(sample)
+                    }
+                }
+            }.getOrNull()
+            if (api28 != null) return api28
+        }
+
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            var inSample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            if (maxSide > targetMaxDim * 2) {
+                while ((maxSide / (inSample * 2)) >= targetMaxDim) {
+                    inSample *= 2
+                }
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = inSample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }.getOrNull()
+    }
+
+    private fun scaleToMaxDim(src: Bitmap, maxDim: Int): Bitmap {
+        val largest = maxOf(src.width, src.height)
+        if (largest <= maxDim) return src
+        val scale = maxDim.toFloat() / largest.toFloat()
+        return Bitmap.createScaledBitmap(
+            src,
+            (src.width * scale).toInt().coerceAtLeast(1),
+            (src.height * scale).toInt().coerceAtLeast(1),
+            true,
+        )
     }
 }
 
+data class RecordedVoiceResult(
+    val bytes: ByteArray,
+    val durationMs: Long,
+)
+
+data class VoicePlaybackSnapshot(
+    val playingMessageId: String? = null,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+)
+
 /**
- * Records compact AAC/M4A voice notes and plays decrypted received voice notes.
+ * Records compact AAC/M4A voice notes with live mic amplitude/duration telemetry,
+ * and plays/pauses received/sent voice notes with live progress tracking.
  */
 class VoiceNoteManager(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var currentFile: File? = null
+    private var recordingStartMs: Long = 0L
+
     private var player: MediaPlayer? = null
+    private var playingFile: File? = null
+    private var activeMessageId: String? = null
 
     fun startRecording(): Boolean {
-        stopRecordingAndReadBytes()
+        cancelRecording()
         val file = File(context.cacheDir, "vn_${System.currentTimeMillis()}.m4a")
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(context)
@@ -72,27 +142,81 @@ class VoiceNoteManager(private val context: Context) {
             rec.start()
             recorder = rec
             currentFile = file
+            recordingStartMs = System.currentTimeMillis()
             true
         }.getOrElse {
             runCatching { rec.release() }
+            runCatching { file.delete() }
             false
         }
     }
 
-    fun stopRecordingAndReadBytes(): ByteArray? {
-        val rec = recorder ?: return null
+    fun currentAmplitudeNormalized(): Float {
+        val amp = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+        return (amp / 14_000f).coerceIn(0.08f, 1.0f)
+    }
+
+    fun recordingElapsedMs(): Long =
+        if (recorder != null && recordingStartMs > 0L) (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(0L) else 0L
+
+    fun cancelRecording() {
+        val rec = recorder
         recorder = null
         val file = currentFile
         currentFile = null
+        recordingStartMs = 0L
+        if (rec != null) {
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
+        if (file != null) runCatching { file.delete() }
+    }
+
+    fun stopRecordingAndRead(): RecordedVoiceResult? {
+        val rec = recorder ?: return null
+        val elapsed = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(0L)
+        recorder = null
+        val file = currentFile
+        currentFile = null
+        recordingStartMs = 0L
         runCatching { rec.stop() }
         runCatching { rec.release() }
         if (file == null || !file.exists()) return null
         val bytes = runCatching { file.readBytes() }.getOrNull()
+        val duration = measureDurationMs(bytes) ?: elapsed
         runCatching { file.delete() }
-        return bytes?.takeIf { it.size in 128..450_000 }
+        val valid = bytes?.takeIf { it.size in 128..450_000 } ?: return null
+        return RecordedVoiceResult(bytes = valid, durationMs = duration.coerceAtLeast(500L))
     }
 
-    fun playVoiceBytes(bytes: ByteArray) {
+    fun measureDurationMs(bytes: ByteArray?): Long? {
+        if (bytes == null || bytes.size < 128) return null
+        val tmp = File(context.cacheDir, "dur_${System.nanoTime()}.m4a")
+        return runCatching {
+            tmp.writeBytes(bytes)
+            val mmr = MediaMetadataRetriever()
+            mmr.setDataSource(tmp.absolutePath)
+            val raw = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            mmr.release()
+            raw?.toLongOrNull()
+        }.getOrNull().also {
+            runCatching { tmp.delete() }
+        }
+    }
+
+    fun togglePlay(messageId: String, bytes: ByteArray, onFinished: () -> Unit) {
+        val currentMp = player
+        if (currentMp != null && activeMessageId == messageId) {
+            runCatching {
+                if (currentMp.isPlaying) {
+                    currentMp.pause()
+                } else {
+                    currentMp.start()
+                }
+            }
+            return
+        }
+
         stopPlayback()
         val tmp = File(context.cacheDir, "play_${System.currentTimeMillis()}.m4a")
         runCatching {
@@ -100,14 +224,31 @@ class VoiceNoteManager(private val context: Context) {
             val mp = MediaPlayer().apply {
                 setDataSource(tmp.absolutePath)
                 setOnCompletionListener {
-                    it.release()
-                    runCatching { tmp.delete() }
+                    stopPlayback()
+                    onFinished()
                 }
                 prepare()
                 start()
             }
             player = mp
+            playingFile = tmp
+            activeMessageId = messageId
+        }.onFailure {
+            runCatching { tmp.delete() }
+            stopPlayback()
         }
+    }
+
+    fun currentPlaybackSnapshot(): VoicePlaybackSnapshot {
+        val mp = player ?: return VoicePlaybackSnapshot()
+        return runCatching {
+            VoicePlaybackSnapshot(
+                playingMessageId = activeMessageId,
+                isPlaying = mp.isPlaying,
+                positionMs = mp.currentPosition.toLong().coerceAtLeast(0L),
+                durationMs = mp.duration.toLong().coerceAtLeast(1L),
+            )
+        }.getOrDefault(VoicePlaybackSnapshot())
     }
 
     fun stopPlayback() {
@@ -116,5 +257,8 @@ class VoiceNoteManager(private val context: Context) {
             runCatching { it.release() }
         }
         player = null
+        activeMessageId = null
+        playingFile?.let { runCatching { it.delete() } }
+        playingFile = null
     }
 }

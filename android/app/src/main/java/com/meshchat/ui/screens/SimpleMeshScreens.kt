@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -33,13 +35,13 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Stop
 import com.meshchat.media.QrCodeGenerator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -79,6 +81,13 @@ private fun avatarColorFor(key: String): Color =
 
 private fun formatTime(ms: Long): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+private fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
 
 /** Reusable circular WhatsApp-style avatar with optional photo, initial, or group icon. */
 @Composable
@@ -259,13 +268,26 @@ fun ChatsTab(
         val subtitle: String,
         val isGroup: Boolean,
         val lastMsg: ChatMessageUiModel?,
+        val unreadCount: Int,
     )
 
-    val allRows = state.peers.map { p ->
-        val last = state.messages.lastOrNull { it.chatId == p.deviceIdHex }
-        val sub = if (p.hopCount == 0) "Direct Bluetooth" else "Via ${p.hopCount} relay phone(s)"
-        ChatRow(p.deviceIdHex, p.displayName, sub, false, last)
-    }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+    val peerMap = state.peers.associateBy { it.deviceIdHex }
+    val allChatIds = (state.peers.map { it.deviceIdHex } + state.messages.map { it.chatId }).distinct()
+
+    val allRows = allChatIds.map { cid ->
+        val peer = peerMap[cid]
+        val last = state.messages.lastOrNull { it.chatId == cid }
+        val title = peer?.displayName ?: last?.senderName ?: "Mesh User"
+        val sub = when {
+            peer == null -> "Offline • Store & forward"
+            peer.hopCount == 0 -> "Direct Bluetooth"
+            else -> "Via ${peer.hopCount} relay phone(s)"
+        }
+        val unread = state.unreadCounts[cid] ?: 0
+        ChatRow(cid, title, sub, false, last, unread)
+    }
+        .sortedByDescending { it.lastMsg?.timestampMs ?: 0L }
+        .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
 
     Column(
         modifier = Modifier
@@ -337,8 +359,9 @@ fun ChatsTab(
                             row.lastMsg?.let { m ->
                                 Text(
                                     formatTime(m.timestampMs),
-                                    color = MeshColors.SecondaryText,
+                                    color = if (row.unreadCount > 0) MeshColors.PrimaryAccent else MeshColors.SecondaryText,
                                     fontSize = 12.sp,
+                                    fontWeight = if (row.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             }
                         }
@@ -357,16 +380,36 @@ fun ChatsTab(
                             val preview = when {
                                 last == null -> row.subtitle
                                 last.kind == MediaKindUi.IMAGE -> "📷 Photo"
-                                last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
+                                last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note (${formatDuration(last.mediaDurationMs)})"
                                 else -> last.text
                             }
                             Text(
                                 preview,
-                                color = MeshColors.SecondaryText,
+                                color = if (row.unreadCount > 0) MeshColors.PrimaryText else MeshColors.SecondaryText,
                                 fontSize = 14.sp,
+                                fontWeight = if (row.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (row.unreadCount > 0) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(MeshColors.PrimaryAccent)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (row.unreadCount > 99) "99+" else row.unreadCount.toString(),
+                                        color = MeshColors.Background,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -475,11 +518,55 @@ fun ChatThreadScreen(
     onSendText: (String) -> Unit,
     onPickImage: () -> Unit,
     onToggleVoiceRecord: () -> Unit,
-    onPlayVoiceNote: (ByteArray) -> Unit,
+    onCancelVoiceRecord: () -> Unit,
+    onPlayVoiceNote: (String, ByteArray) -> Unit,
     onBack: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
+    var fullScreenImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     val threadMessages = state.messages.filter { it.chatId == chatId }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(threadMessages.size) {
+        if (threadMessages.isNotEmpty()) {
+            listState.animateScrollToItem(threadMessages.lastIndex)
+        }
+    }
+
+    fullScreenImageBytes?.let { imgBytes ->
+        val fullBmp = remember(imgBytes) {
+            BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)?.asImageBitmap()
+        }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreenImageBytes = null }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black),
+            ) {
+                if (fullBmp != null) {
+                    Image(
+                        bitmap = fullBmp,
+                        contentDescription = "Full photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 240.dp, max = 520.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { fullScreenImageBytes = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f)),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+        }
+    }
 
     Scaffold(
         containerColor = MeshColors.Background,
@@ -559,79 +646,161 @@ fun ChatThreadScreen(
                 }
 
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(threadMessages) { msg ->
-                        WhatsAppBubble(msg = msg, onPlayVoice = onPlayVoiceNote)
+                    items(threadMessages, key = { it.messageIdHex }) { msg ->
+                        WhatsAppBubble(
+                            msg = msg,
+                            playback = state.voicePlayback,
+                            onImageClick = { bytes -> fullScreenImageBytes = bytes },
+                            onToggleVoice = { bytes -> onPlayVoiceNote(msg.messageIdHex, bytes) },
+                        )
                     }
                 }
 
-                // Sleek WhatsApp-style bottom composer pill
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        color = MeshColors.CardSurface,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                if (state.isRecordingVoice) {
+                    // WhatsApp-style Live Voice Note Recorder Bar with amplitude waveform, timer, Cancel & Send
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 16.dp, end = 4.dp),
+                        Surface(
+                            color = MeshColors.CardSurface,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .border(0.7.dp, MeshColors.Error.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
                         ) {
-                            Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                                if (draft.isEmpty()) {
-                                    Text(
-                                        if (state.isRecordingVoice) "Recording voice note..." else "Message",
-                                        color = if (state.isRecordingVoice) MeshColors.Error else MeshColors.SecondaryText,
-                                        fontSize = 15.sp,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                IconButton(
+                                    onClick = onCancelVoiceRecord,
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = "Cancel Recording",
+                                        tint = MeshColors.Error,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
-                                BasicTextField(
-                                    value = draft,
-                                    onValueChange = { draft = it },
-                                    textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(MeshColors.PrimaryAccent),
-                                    maxLines = 4,
-                                    modifier = Modifier.fillMaxWidth(),
+                                Box(
+                                    Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(MeshColors.Error)
                                 )
-                            }
-                            IconButton(onClick = onPickImage) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = "Send Photo", tint = MeshColors.SecondaryText)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    formatDuration(state.recordingElapsedMs),
+                                    color = MeshColors.PrimaryText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                // Live mic amplitude waveform progress bars
+                                Row(
+                                    modifier = Modifier.weight(1f).height(26.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val bars = if (state.recordingWaveform.isEmpty()) List(24) { 0.12f } else state.recordingWaveform
+                                    for (amp in bars) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height((4f + amp * 20f).dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(MeshColors.PrimaryAccent)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
                             }
                         }
+
+                        Spacer(Modifier.width(6.dp))
+
+                        IconButton(
+                            onClick = onToggleVoiceRecord,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MeshColors.PrimaryAccent),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send Voice Note",
+                                tint = Color.White,
+                            )
+                        }
                     }
-
-                    Spacer(Modifier.width(6.dp))
-
-                    val hasText = draft.isNotBlank()
-                    IconButton(
-                        onClick = {
-                            if (hasText) {
-                                onSendText(draft)
-                                draft = ""
-                            } else {
-                                onToggleVoiceRecord()
-                            }
-                        },
+                } else {
+                    // Sleek WhatsApp-style bottom composer pill
+                    Row(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(if (state.isRecordingVoice) MeshColors.Error else MeshColors.PrimaryAccent),
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = when {
-                                state.isRecordingVoice -> Icons.Default.Stop
-                                hasText -> Icons.AutoMirrored.Filled.Send
-                                else -> Icons.Default.Mic
+                        Surface(
+                            color = MeshColors.CardSurface,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 16.dp, end = 4.dp),
+                            ) {
+                                Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                                    if (draft.isEmpty()) {
+                                        Text("Message", color = MeshColors.SecondaryText, fontSize = 15.sp)
+                                    }
+                                    BasicTextField(
+                                        value = draft,
+                                        onValueChange = { draft = it },
+                                        textStyle = TextStyle(color = MeshColors.PrimaryText, fontSize = 15.sp),
+                                        cursorBrush = SolidColor(MeshColors.PrimaryAccent),
+                                        maxLines = 4,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                IconButton(onClick = onPickImage) {
+                                    Icon(Icons.Default.CameraAlt, contentDescription = "Send Photo", tint = MeshColors.SecondaryText)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.width(6.dp))
+
+                        val hasText = draft.isNotBlank()
+                        IconButton(
+                            onClick = {
+                                if (hasText) {
+                                    onSendText(draft)
+                                    draft = ""
+                                } else {
+                                    onToggleVoiceRecord()
+                                }
                             },
-                            contentDescription = "Send or Voice Note",
-                            tint = Color.White,
-                        )
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(MeshColors.PrimaryAccent),
+                        ) {
+                            Icon(
+                                imageVector = if (hasText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
+                                contentDescription = "Send or Voice Note",
+                                tint = Color.White,
+                            )
+                        }
                     }
                 }
             }
@@ -640,7 +809,12 @@ fun ChatThreadScreen(
 }
 
 @Composable
-private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> Unit) {
+private fun WhatsAppBubble(
+    msg: ChatMessageUiModel,
+    playback: com.meshchat.media.VoicePlaybackSnapshot,
+    onImageClick: (ByteArray) -> Unit,
+    onToggleVoice: (ByteArray) -> Unit,
+) {
     val bubbleShape = if (msg.isOutgoing) {
         RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
     } else {
@@ -654,7 +828,7 @@ private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> 
         Surface(
             color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
             shape = bubbleShape,
-            modifier = Modifier.widthIn(min = 90.dp, max = 290.dp),
+            modifier = Modifier.widthIn(min = 120.dp, max = 290.dp),
         ) {
             Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                 if (!msg.isOutgoing && msg.isGroup) {
@@ -682,31 +856,74 @@ private fun WhatsAppBubble(msg: ChatMessageUiModel, onPlayVoice: (ByteArray) -> 
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 230.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
+                                    .heightIn(min = 120.dp, max = 240.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { msg.mediaBytes?.let(onImageClick) },
                             )
                         } else {
                             Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp)
                         }
                     }
                     MediaKindUi.VOICE_NOTE -> {
+                        val isThisNote = playback.playingMessageId == msg.messageIdHex
+                        val isPlaying = isThisNote && playback.isPlaying
+                        val totalMs = if (isThisNote && playback.durationMs > 0L) playback.durationMs else msg.mediaDurationMs
+                        val posMs = if (isThisNote) playback.positionMs else 0L
+                        val progress = if (totalMs > 0L && isThisNote) (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+                        val barHeights = listOf(0.35f, 0.7f, 0.5f, 0.9f, 0.6f, 0.4f, 0.85f, 0.95f, 0.55f, 0.75f, 0.45f, 0.85f, 0.65f, 0.35f, 0.75f, 0.5f, 0.8f, 0.4f)
+
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .widthIn(min = 210.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { msg.mediaBytes?.let(onPlayVoice) }
+                                .clickable { msg.mediaBytes?.let(onToggleVoice) }
                                 .padding(vertical = 4.dp),
                         ) {
                             Box(
-                                Modifier.size(36.dp).clip(CircleShape).background(MeshColors.PrimaryAccent),
+                                Modifier.size(38.dp).clip(CircleShape).background(MeshColors.PrimaryAccent),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White)
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                )
                             }
                             Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text("Tap to play", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                            Column(Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().height(22.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    barHeights.forEachIndexed { idx, h ->
+                                        val frac = (idx + 1).toFloat() / barHeights.size.toFloat()
+                                        val filled = frac <= progress
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height((5f + h * 16f).dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(
+                                                    if (filled) MeshColors.ReadTickBlue
+                                                    else MeshColors.PrimaryText.copy(alpha = 0.35f)
+                                                )
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = if (isThisNote && totalMs > 0L) {
+                                        "${formatDuration(posMs)} / ${formatDuration(totalMs)}"
+                                    } else if (totalMs > 0L) {
+                                        formatDuration(totalMs)
+                                    } else {
+                                        "Voice note"
+                                    },
+                                    color = MeshColors.SecondaryText,
+                                    fontSize = 11.sp,
+                                )
                             }
                         }
                     }

@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
@@ -41,8 +42,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 1. BLE Advertiser + GATT Server (accepts incoming connections from nearby phones)
  * 2. BLE Scanner + GATT Client (auto-connects via TRANSPORT_LE to discovered MeshChat phones)
  *
- * Negotiates 517-byte MTU and uses framed chunking so arbitrary E2E-encrypted packets
- * (Text, Photos, Voice Notes up to 512 KB) transfer reliably across multiple hops!
+ * Negotiates 517-byte MTU and uses callback-synchronized flow-controlled chunking
+ * (waiting for `onCharacteristicWrite` / `onNotificationSent`) so multi-chunk packets
+ * like compressed photos and voice notes transfer reliably without controller buffer drops.
  */
 class BluetoothMeshEngine(private val context: Context) {
 
@@ -61,16 +63,17 @@ class BluetoothMeshEngine(private val context: Context) {
     private val adapter: BluetoothAdapter? get() = btManager?.adapter
 
     private val running = AtomicBoolean(false)
+    private val broadcastLock = Any()
 
     // Outgoing GATT client connections (address -> ClientLink)
     private val clientLinks = ConcurrentHashMap<String, ClientLink>()
-    // Incoming GATT server subscribers (address -> BluetoothDevice)
-    private val serverSubscribers = ConcurrentHashMap<String, BluetoothDevice>()
+    // Incoming GATT server subscribers (address -> ServerSubscriber)
+    private val serverSubscribers = ConcurrentHashMap<String, ServerSubscriber>()
     // Reassembly buffers per remote address
     private val rxAssemblers = ConcurrentHashMap<String, PacketAssembler>()
     // Connection attempt throttle per address
     private val lastConnectAttempt = ConcurrentHashMap<String, Long>()
-    // Per-device negotiated chunk payload size
+    // Per-device negotiated chunk payload size (defaults conservatively to 20 until onMtuChanged)
     private val deviceChunkSize = ConcurrentHashMap<String, Int>()
 
     private var gattServer: BluetoothGattServer? = null
@@ -115,16 +118,10 @@ class BluetoothMeshEngine(private val context: Context) {
         onNewLinkCb = onNewLinkConnected
         onStatusCb = onStatus
 
-        // 1. Open BLE GATT Server
         startGattServer(mgr)
-
-        // 2. Start BLE Advertising (connectable, MeshChat Service UUID)
         startBleAdvertising(bt)
-
-        // 3. Start BLE Scanning (low latency, MeshChat Service UUID)
         startBleScanning(scope, bt)
 
-        // 4. Watchdog: keep scanning alive if Android pauses idle scans
         watchdogJob = scope.launch(Dispatchers.IO) {
             while (isActive && running.get()) {
                 delay(15_000)
@@ -155,13 +152,18 @@ class BluetoothMeshEngine(private val context: Context) {
         bleScanCallback = null
 
         for (link in clientLinks.values) {
+            link.signalComplete(BluetoothGatt.GATT_FAILURE)
             runCatching { link.gatt.disconnect() }
             runCatching { link.gatt.close() }
         }
         clientLinks.clear()
+        for (sub in serverSubscribers.values) {
+            sub.signalComplete(BluetoothGatt.GATT_FAILURE)
+        }
         serverSubscribers.clear()
         rxAssemblers.clear()
         lastConnectAttempt.clear()
+        deviceChunkSize.clear()
 
         runCatching { gattServer?.close() }
         gattServer = null
@@ -170,40 +172,99 @@ class BluetoothMeshEngine(private val context: Context) {
     }
 
     /**
-     * Broadcast a serialized MeshPacket to all connected BLE GATT neighbors (both client and server links).
+     * Broadcast a serialized MeshPacket to all connected BLE GATT neighbors with
+     * callback-synchronized flow control so multi-chunk photos/voice notes never drop frames.
      */
     @SuppressLint("MissingPermission")
     fun broadcastPacket(bytes: ByteArray) {
         if (bytes.isEmpty() || bytes.size > MAX_PACKET_BYTES) return
 
-        // 1. Send to all outgoing GATT client connections (write to remote CHAR_RX_UUID)
-        for ((addr, link) in clientLinks) {
-            val rxChar = link.rxChar ?: continue
-            val chunkPayload = (deviceChunkSize[addr] ?: 180).coerceAtLeast(20)
-            val chunks = sliceIntoFrames(bytes, chunkPayload)
-            synchronized(link.writeLock) {
+        synchronized(broadcastLock) {
+            // 1. Send to all outgoing GATT client connections (reliable write + onCharacteristicWrite wait)
+            for ((addr, link) in clientLinks) {
+                val rxChar = link.rxChar ?: continue
+                val chunkPayload = (deviceChunkSize[addr] ?: 20).coerceIn(20, 495)
+                val chunks = sliceIntoFrames(bytes, chunkPayload)
                 for (chunk in chunks) {
-                    writeCharacteristicCompat(link.gatt, rxChar, chunk)
-                    Thread.sleep(6)
+                    if (!running.get() || !clientLinks.containsKey(addr)) break
+                    if (!writeChunkSynchronized(link, rxChar, chunk)) break
                 }
             }
-        }
 
-        // 2. Notify all incoming GATT server subscribers (notify on local CHAR_TX_UUID)
-        val server = gattServer
-        val txChar = txCharacteristic
-        if (server != null && txChar != null) {
-            for ((addr, device) in serverSubscribers) {
-                val chunkPayload = (deviceChunkSize[addr] ?: 180).coerceAtLeast(20)
-                val chunks = sliceIntoFrames(bytes, chunkPayload)
-                synchronized(server) {
+            // 2. Notify all incoming GATT server subscribers (notify + onNotificationSent wait)
+            val server = gattServer
+            val txChar = txCharacteristic
+            if (server != null && txChar != null) {
+                for ((addr, sub) in serverSubscribers) {
+                    val chunkPayload = (deviceChunkSize[addr] ?: 20).coerceIn(20, 495)
+                    val chunks = sliceIntoFrames(bytes, chunkPayload)
                     for (chunk in chunks) {
-                        notifyCharacteristicCompat(server, device, txChar, chunk)
-                        Thread.sleep(6)
+                        if (!running.get() || !serverSubscribers.containsKey(addr)) break
+                        if (!notifyChunkSynchronized(server, sub, txChar, chunk)) break
                     }
                 }
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeChunkSynchronized(
+        link: ClientLink,
+        rxChar: BluetoothGattCharacteristic,
+        chunk: ByteArray,
+    ): Boolean {
+        for (attempt in 0 until 12) {
+            synchronized(link.waitLock) {
+                link.pending = true
+                link.lastStatus = BluetoothGatt.GATT_SUCCESS
+            }
+            val started = writeCharacteristicCompat(link.gatt, rxChar, chunk)
+            if (started) {
+                val ok = link.awaitCompletion(timeoutMs = 600L)
+                if (ok && link.lastStatus == BluetoothGatt.GATT_SUCCESS) {
+                    return true
+                }
+                if (link.lastStatus == BluetoothGatt.GATT_CONNECTION_CONGESTED ||
+                    link.lastStatus == 201 /* ERROR_GATT_WRITE_REQUEST_BUSY */
+                ) {
+                    Thread.sleep(20)
+                    continue
+                }
+                // Even if callback timed out on a quirky stack, keep short breathing room
+                return link.lastStatus == BluetoothGatt.GATT_SUCCESS
+            }
+            link.signalComplete(BluetoothGatt.GATT_FAILURE)
+            Thread.sleep(15L + attempt * 5L)
+        }
+        return false
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notifyChunkSynchronized(
+        server: BluetoothGattServer,
+        sub: ServerSubscriber,
+        txChar: BluetoothGattCharacteristic,
+        chunk: ByteArray,
+    ): Boolean {
+        for (attempt in 0 until 12) {
+            synchronized(sub.waitLock) {
+                sub.pending = true
+                sub.lastStatus = BluetoothGatt.GATT_SUCCESS
+            }
+            val started = notifyCharacteristicCompat(server, sub.device, txChar, chunk)
+            if (started) {
+                val ok = sub.awaitCompletion(timeoutMs = 500L)
+                if (ok && sub.lastStatus == BluetoothGatt.GATT_SUCCESS) {
+                    return true
+                }
+                Thread.sleep(15)
+                if (sub.lastStatus == BluetoothGatt.GATT_SUCCESS) return true
+                continue
+            }
+            sub.signalComplete(BluetoothGatt.GATT_FAILURE)
+            Thread.sleep(15L + attempt * 5L)
+        }
+        return false
     }
 
     private fun sliceIntoFrames(packet: ByteArray, maxChunkSize: Int): List<ByteArray> {
@@ -245,17 +306,23 @@ class BluetoothMeshEngine(private val context: Context) {
             override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
                 val addr = device.address ?: return
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    serverSubscribers[addr] = device
+                    serverSubscribers.putIfAbsent(addr, ServerSubscriber(device))
                     notifyNeighborCount()
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    serverSubscribers.remove(addr)
+                    serverSubscribers.remove(addr)?.signalComplete(BluetoothGatt.GATT_FAILURE)
                     rxAssemblers.remove(addr)
+                    deviceChunkSize.remove(addr)
                     notifyNeighborCount()
                 }
             }
 
             override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-                device.address?.let { deviceChunkSize[it] = (mtu - 5).coerceIn(20, 500) }
+                device.address?.let { deviceChunkSize[it] = (mtu - 5).coerceIn(20, 495) }
+            }
+
+            override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+                val addr = device.address ?: return
+                serverSubscribers[addr]?.signalComplete(status)
             }
 
             override fun onCharacteristicWriteRequest(
@@ -272,7 +339,7 @@ class BluetoothMeshEngine(private val context: Context) {
                 }
                 if (characteristic.uuid == CHAR_RX_UUID && value != null) {
                     device.address?.let { addr ->
-                        serverSubscribers[addr] = device
+                        serverSubscribers.putIfAbsent(addr, ServerSubscriber(device))
                         onChunkReceived(addr, value)
                     }
                 }
@@ -292,7 +359,7 @@ class BluetoothMeshEngine(private val context: Context) {
                 }
                 if (descriptor.uuid == CCCD_UUID) {
                     device.address?.let { addr ->
-                        serverSubscribers[addr] = device
+                        serverSubscribers.putIfAbsent(addr, ServerSubscriber(device))
                         notifyNeighborCount()
                         onNewLinkCb?.invoke()
                     }
@@ -407,17 +474,28 @@ class BluetoothMeshEngine(private val context: Context) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     clientLinks[addr] = ClientLink(gatt)
                     notifyNeighborCount()
-                    runCatching { gatt.requestMtu(517) }
+                    val mtuRequested = runCatching { gatt.requestMtu(517) }.getOrDefault(false)
+                    if (!mtuRequested) {
+                        runCatching { gatt.discoverServices() }
+                    } else {
+                        scope.launch(Dispatchers.IO) {
+                            delay(1200)
+                            if (!deviceChunkSize.containsKey(addr) && clientLinks.containsKey(addr)) {
+                                runCatching { gatt.discoverServices() }
+                            }
+                        }
+                    }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    clientLinks.remove(addr)
+                    clientLinks.remove(addr)?.signalComplete(BluetoothGatt.GATT_FAILURE)
                     rxAssemblers.remove(addr)
+                    deviceChunkSize.remove(addr)
                     runCatching { gatt.close() }
                     notifyNeighborCount()
                 }
             }
 
             override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-                deviceChunkSize[addr] = (mtu - 5).coerceIn(20, 500)
+                deviceChunkSize[addr] = (mtu - 5).coerceIn(20, 495)
                 runCatching { gatt.discoverServices() }
             }
 
@@ -429,20 +507,36 @@ class BluetoothMeshEngine(private val context: Context) {
 
                 clientLinks[addr]?.rxChar = rxChar
 
-                // Subscribe to remote TX notifications so we receive packets from the remote server!
                 if (txChar != null) {
                     gatt.setCharacteristicNotification(txChar, true)
                     val cccd = txChar.getDescriptor(CCCD_UUID)
                     if (cccd != null) {
                         writeDescriptorCompat(gatt, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        return
                     }
                 }
-
-                // Trigger signed Announce exchange on a background coroutine after descriptor write settles
                 scope.launch(Dispatchers.IO) {
-                    delay(300)
                     onNewLinkCb?.invoke()
                 }
+            }
+
+            override fun onDescriptorWrite(
+                gatt: BluetoothGatt,
+                descriptor: BluetoothGattDescriptor,
+                status: Int,
+            ) {
+                // Only emit our Announce after the CCCD descriptor write completes cleanly.
+                scope.launch(Dispatchers.IO) {
+                    onNewLinkCb?.invoke()
+                }
+            }
+
+            override fun onCharacteristicWrite(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int,
+            ) {
+                clientLinks[addr]?.signalComplete(status)
             }
 
             @Deprecated("Deprecated in API 33")
@@ -478,17 +572,20 @@ class BluetoothMeshEngine(private val context: Context) {
         gatt: BluetoothGatt,
         char: BluetoothGattCharacteristic,
         data: ByteArray,
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(char, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-        } else {
-            @Suppress("DEPRECATION")
-            char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            @Suppress("DEPRECATION")
-            char.value = data
-            @Suppress("DEPRECATION")
-            gatt.writeCharacteristic(char)
-        }
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(char, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                    BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                @Suppress("DEPRECATION")
+                char.value = data
+                @Suppress("DEPRECATION")
+                gatt.writeCharacteristic(char)
+            }
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -513,26 +610,61 @@ class BluetoothMeshEngine(private val context: Context) {
         device: BluetoothDevice,
         char: BluetoothGattCharacteristic,
         data: ByteArray,
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            server.notifyCharacteristicChanged(device, char, false, data)
-        } else {
-            @Suppress("DEPRECATION")
-            char.value = data
-            @Suppress("DEPRECATION")
-            server.notifyCharacteristicChanged(device, char, false)
-        }
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                server.notifyCharacteristicChanged(device, char, false, data) ==
+                    BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                char.value = data
+                @Suppress("DEPRECATION")
+                server.notifyCharacteristicChanged(device, char, false)
+            }
+        }.getOrDefault(false)
     }
 
     private fun notifyNeighborCount() {
         onNeighborChangeCb?.invoke(connectedNeighborCount())
     }
 
-    private class ClientLink(val gatt: BluetoothGatt) {
+    private open class AsyncWaitLink {
+        val waitLock = Object()
+        @Volatile
+        var pending = false
+        @Volatile
+        var lastStatus = BluetoothGatt.GATT_SUCCESS
+
+        fun signalComplete(status: Int) {
+            synchronized(waitLock) {
+                lastStatus = status
+                pending = false
+                waitLock.notifyAll()
+            }
+        }
+
+        fun awaitCompletion(timeoutMs: Long): Boolean {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            synchronized(waitLock) {
+                while (pending) {
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0L) {
+                        pending = false
+                        return false
+                    }
+                    runCatching { waitLock.wait(remaining) }
+                }
+                return true
+            }
+        }
+    }
+
+    private class ClientLink(val gatt: BluetoothGatt) : AsyncWaitLink() {
         @Volatile
         var rxChar: BluetoothGattCharacteristic? = null
-        val writeLock = Any()
     }
+
+    private class ServerSubscriber(val device: BluetoothDevice) : AsyncWaitLink()
 
     private class PacketAssembler {
         private var expectedLen = -1

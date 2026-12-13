@@ -11,12 +11,12 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -156,14 +156,18 @@ private fun MeshChatRoot(
     }
 
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
+        contract = ActivityResultContracts.GetContent(),
     ) { uri ->
-        val open = activeChat
-        if (uri != null && open != null) vm.sendImageUri(open.id, uri)
+        val targetChatId = vm.consumePendingImageChat()
+        if (uri != null && targetChatId != null) {
+            vm.sendImageUri(targetChatId, uri) { err ->
+                Toast.makeText(activity, err, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val profilePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
+        contract = ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) vm.updateProfilePhoto(uri)
     }
@@ -207,11 +211,13 @@ private fun MeshChatRoot(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
+                    vm.setAppForeground(false)
                     if (state.hasIdentity && state.biometricLockEnabled && !suppressNextRelock) {
                         isUnlocked = false
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    vm.setAppForeground(true)
                     suppressNextRelock = false
                     hasBtPermissions = checkBtPerms()
                     isBluetoothOn = checkBtEnabled()
@@ -232,6 +238,10 @@ private fun MeshChatRoot(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(activeChat) {
+        vm.setActiveChat(activeChat?.id)
     }
 
     LaunchedEffect(state.hasIdentity, hasBtPermissions, isBluetoothOn) {
@@ -265,7 +275,10 @@ private fun MeshChatRoot(
 
     // Clean Android Back navigation across sub-screens, chat threads, and tabs
     BackHandler(enabled = subScreen != SettingsSubScreen.NONE) { subScreen = SettingsSubScreen.NONE }
-    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat != null) { activeChat = null }
+    BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat != null) {
+        vm.cancelVoiceRecording()
+        activeChat = null
+    }
     BackHandler(enabled = subScreen == SettingsSubScreen.NONE && activeChat == null && selectedTab != 0) {
         selectedTab = 0
     }
@@ -276,7 +289,7 @@ private fun MeshChatRoot(
                 state = state,
                 onPickPhoto = {
                     suppressNextRelock = true
-                    profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    profilePhotoPicker.launch("image/*")
                 },
                 onSave = vm::updateProfile,
                 onBack = { subScreen = SettingsSubScreen.NONE },
@@ -301,7 +314,8 @@ private fun MeshChatRoot(
             onSendText = { text -> vm.sendText(openChat.id, text) },
             onPickImage = {
                 suppressNextRelock = true
-                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                vm.setPendingImageChat(openChat.id)
+                imagePicker.launch("image/*")
             },
             onToggleVoiceRecord = {
                 if (hasMicPermission) vm.toggleVoiceRecording(openChat.id)
@@ -310,8 +324,12 @@ private fun MeshChatRoot(
                     micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            onPlayVoiceNote = vm::playVoiceNote,
-            onBack = { activeChat = null },
+            onCancelVoiceRecord = vm::cancelVoiceRecording,
+            onPlayVoiceNote = vm::togglePlayVoiceNote,
+            onBack = {
+                vm.cancelVoiceRecording()
+                activeChat = null
+            },
         )
         return
     }
@@ -380,7 +398,22 @@ private fun MeshChatRoot(
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats") },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (state.totalUnreadCount > 0) {
+                                        Badge(containerColor = MeshColors.PrimaryAccent, contentColor = MeshColors.Background) {
+                                            Text(
+                                                if (state.totalUnreadCount > 99) "99+" else state.totalUnreadCount.toString(),
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats")
+                            }
+                        },
                         label = { Text("Chats", fontWeight = FontWeight.Medium) },
                         colors = navColors,
                     )

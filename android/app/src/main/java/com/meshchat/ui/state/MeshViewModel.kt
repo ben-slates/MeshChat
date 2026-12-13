@@ -9,6 +9,7 @@ import com.meshchat.bluetooth.BluetoothMeshEngine
 import com.meshchat.media.ImageCompressor
 import com.meshchat.media.MessageNotifier
 import com.meshchat.media.VoiceNoteManager
+import com.meshchat.media.VoicePlaybackSnapshot
 import com.meshchat.security.KeystoreIdentityStore
 import com.meshchat.service.MeshForegroundService
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ data class ChatMessageUiModel(
     val kind: MediaKindUi,
     val text: String = "",
     val mediaBytes: ByteArray? = null,
+    val mediaDurationMs: Long = 0L,
     val isOutgoing: Boolean,
     val isGroup: Boolean,
     val timestampMs: Long,
@@ -60,20 +62,29 @@ data class MeshUiState(
     val connectedBtNeighbors: Int = 0,
     val relayedPacketsCount: Int = 0,
     val isRecordingVoice: Boolean = false,
+    val recordingElapsedMs: Long = 0L,
+    val recordingWaveform: List<Float> = emptyList(),
+    val voicePlayback: VoicePlaybackSnapshot = VoicePlaybackSnapshot(),
     val foregroundServiceEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
     val messages: List<ChatMessageUiModel> = emptyList(),
+    val unreadCounts: Map<String, Int> = emptyMap(),
+    val activeChatId: String? = null,
+    val isAppForeground: Boolean = true,
     val statusText: String = "Bluetooth Mesh Ready",
     val setupError: String? = null,
 ) {
     fun profileQrPayload(): String =
         "meshchat://profile?id=$deviceIdHex&name=${Uri.encode(displayName)}&bio=${Uri.encode(bio)}&pub=$publicKeyHex"
+
+    val totalUnreadCount: Int
+        get() = unreadCounts.values.sum()
 }
 
 /**
  * Bluetooth-Only Offline Multi-Hop Mesh ViewModel.
- * - Intermediate phones relay raw encrypted packets over Bluetooth RFCOMM without being able
+ * - Intermediate phones relay raw encrypted packets over BLE GATT without being able
  *   to decrypt direct messages, images, or voice notes (ChaCha20-Poly1305 + X25519 + Ed25519).
  */
 class MeshViewModel(application: Application) : AndroidViewModel(application) {
@@ -86,6 +97,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     private val avatarFile = java.io.File(application.filesDir, "profile_avatar.jpg")
     private var engine: MeshEngine? = null
     private var txLoopJob: Job? = null
+    private var recordingTickerJob: Job? = null
+    private var playbackTickerJob: Job? = null
+    private var pendingImageChatId: String? = null
 
     private val _uiState = MutableStateFlow(
         MeshUiState(
@@ -146,6 +160,39 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setActiveChat(chatId: String?) {
+        _uiState.update { cur ->
+            val updatedUnread = if (chatId != null && cur.unreadCounts.containsKey(chatId)) {
+                cur.unreadCounts - chatId
+            } else {
+                cur.unreadCounts
+            }
+            cur.copy(activeChatId = chatId, unreadCounts = updatedUnread)
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        _uiState.update { cur ->
+            val active = cur.activeChatId
+            val updatedUnread = if (foreground && active != null && cur.unreadCounts.containsKey(active)) {
+                cur.unreadCounts - active
+            } else {
+                cur.unreadCounts
+            }
+            cur.copy(isAppForeground = foreground, unreadCounts = updatedUnread)
+        }
+    }
+
+    fun setPendingImageChat(chatId: String?) {
+        pendingImageChatId = chatId
+    }
+
+    fun consumePendingImageChat(): String? {
+        val target = pendingImageChatId ?: _uiState.value.activeChatId
+        pendingImageChatId = null
+        return target
+    }
+
     fun ensureBluetoothMeshStarted() {
         if (_uiState.value.isMeshRunning || engine == null) return
         if (!btMesh.isBluetoothEnabled()) {
@@ -154,7 +201,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         _uiState.update { it.copy(isMeshRunning = true, statusText = "Bluetooth Mesh Active • Scanning...") }
-        // Automatically start persistent Foreground Service so the mesh relay stays alive in background.
         runCatching { toggleForegroundService(true) }
 
         btMesh.start(
@@ -182,7 +228,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onNewLinkConnected = {
-                // Immediately announce our public keys so both sides & multi-hop peers discover each other!
                 runCatching { engine?.announce(System.currentTimeMillis().toULong()) }
             },
             onStatus = { status ->
@@ -190,17 +235,14 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             },
         )
 
-        // High-speed Bluetooth TX pump (drains own messages, ACKs, Announces, AND multi-hop forwards!)
         txLoopJob?.cancel()
         txLoopJob = viewModelScope.launch(Dispatchers.IO) {
-            // Initial announcement
             runCatching { engine?.announce(System.currentTimeMillis().toULong()) }
             var lastAnnounceMs = System.currentTimeMillis()
             while (isActive && _uiState.value.isMeshRunning) {
                 val eng = engine
                 if (eng != null) {
                     val now = System.currentTimeMillis()
-                    // Re-announce every 8s when neighbors are connected so multi-hop peers behind relays discover each other fast!
                     if (btMesh.connectedNeighborCount() > 0 && now - lastAnnounceMs > 8_000L) {
                         runCatching { eng.announce(now.toULong()) }
                         lastAnnounceMs = now
@@ -232,11 +274,13 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         sendMediaInternal(chatId, MediaKindFfi.TEXT, MediaKindUi.TEXT, clean.toByteArray(Charsets.UTF_8), clean)
     }
 
-    fun sendImageUri(chatId: String, uri: Uri) {
+    fun sendImageUri(chatId: String, uri: Uri, onError: (String) -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
             val jpeg = ImageCompressor.compressUriToJpeg(getApplication(), uri)
-            if (jpeg == null) {
-                _uiState.update { it.copy(statusText = "Failed to load image") }
+            if (jpeg == null || jpeg.isEmpty()) {
+                val msg = "Could not read or compress selected image"
+                _uiState.update { it.copy(statusText = msg) }
+                launch(Dispatchers.Main) { onError(msg) }
                 return@launch
             }
             sendMediaInternal(chatId, MediaKindFfi.IMAGE, MediaKindUi.IMAGE, jpeg, "Photo (${jpeg.size / 1024} KB)")
@@ -246,29 +290,77 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleVoiceRecording(chatId: String) {
         if (!_uiState.value.isRecordingVoice) {
             if (voiceNotes.startRecording()) {
-                _uiState.update { it.copy(isRecordingVoice = true) }
+                _uiState.update {
+                    it.copy(
+                        isRecordingVoice = true,
+                        recordingElapsedMs = 0L,
+                        recordingWaveform = List(26) { 0.1f },
+                    )
+                }
+                recordingTickerJob?.cancel()
+                recordingTickerJob = viewModelScope.launch(Dispatchers.Main) {
+                    while (isActive && _uiState.value.isRecordingVoice) {
+                        val elapsed = voiceNotes.recordingElapsedMs()
+                        val amp = voiceNotes.currentAmplitudeNormalized()
+                        _uiState.update { cur ->
+                            val nextWave = (cur.recordingWaveform.drop(1) + amp).takeLast(26)
+                            cur.copy(recordingElapsedMs = elapsed, recordingWaveform = nextWave)
+                        }
+                        delay(75)
+                    }
+                }
             } else {
                 _uiState.update { it.copy(statusText = "Mic unavailable for voice note") }
             }
         } else {
-            _uiState.update { it.copy(isRecordingVoice = false) }
+            recordingTickerJob?.cancel()
+            _uiState.update {
+                it.copy(isRecordingVoice = false, recordingElapsedMs = 0L, recordingWaveform = emptyList())
+            }
             viewModelScope.launch(Dispatchers.IO) {
-                val audioBytes = voiceNotes.stopRecordingAndReadBytes()
-                if (audioBytes != null) {
+                val recorded = voiceNotes.stopRecordingAndRead()
+                if (recorded != null) {
                     sendMediaInternal(
-                        chatId,
-                        MediaKindFfi.VOICE_NOTE,
-                        MediaKindUi.VOICE_NOTE,
-                        audioBytes,
-                        "Voice note (${audioBytes.size / 1024} KB)",
+                        chatId = chatId,
+                        ffiKind = MediaKindFfi.VOICE_NOTE,
+                        uiKind = MediaKindUi.VOICE_NOTE,
+                        data = recorded.bytes,
+                        displayText = "Voice note",
+                        durationMs = recorded.durationMs,
                     )
                 }
             }
         }
     }
 
-    fun playVoiceNote(bytes: ByteArray) {
-        voiceNotes.playVoiceBytes(bytes)
+    fun cancelVoiceRecording() {
+        recordingTickerJob?.cancel()
+        voiceNotes.cancelRecording()
+        _uiState.update {
+            it.copy(isRecordingVoice = false, recordingElapsedMs = 0L, recordingWaveform = emptyList())
+        }
+    }
+
+    fun togglePlayVoiceNote(messageIdHex: String, bytes: ByteArray) {
+        voiceNotes.togglePlay(messageIdHex, bytes) {
+            _uiState.update { it.copy(voicePlayback = VoicePlaybackSnapshot()) }
+            playbackTickerJob?.cancel()
+        }
+        _uiState.update { it.copy(voicePlayback = voiceNotes.currentPlaybackSnapshot()) }
+
+        playbackTickerJob?.cancel()
+        playbackTickerJob = viewModelScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                val snap = voiceNotes.currentPlaybackSnapshot()
+                _uiState.update { it.copy(voicePlayback = snap) }
+                if (snap.playingMessageId == null || !snap.isPlaying) {
+                    delay(200)
+                    if (voiceNotes.currentPlaybackSnapshot().playingMessageId == null) break
+                } else {
+                    delay(80)
+                }
+            }
+        }
     }
 
     private fun sendMediaInternal(
@@ -277,6 +369,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         uiKind: MediaKindUi,
         data: ByteArray,
         displayText: String,
+        durationMs: Long = 0L,
     ) {
         val eng = engine ?: return
         val now = System.currentTimeMillis()
@@ -289,6 +382,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 kind = uiKind,
                 text = displayText,
                 mediaBytes = if (uiKind == MediaKindUi.TEXT) null else data,
+                mediaDurationMs = durationMs,
                 isOutgoing = true,
                 isGroup = false,
                 timestampMs = now,
@@ -319,7 +413,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         val cleanBio = newBio.trim().take(120)
         profilePrefs.edit().putString("bio", cleanBio).apply()
 
-        // Update Rust identity display_name while preserving existing Ed25519 + X25519 keys!
         viewModelScope.launch(Dispatchers.Default) {
             runCatching {
                 val secretJson = keystore.loadSecretBundleJson()
@@ -365,9 +458,11 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun stopAll() {
         txLoopJob?.cancel()
+        recordingTickerJob?.cancel()
+        playbackTickerJob?.cancel()
         btMesh.stop()
         voiceNotes.stopPlayback()
-        voiceNotes.stopRecordingAndReadBytes()
+        voiceNotes.cancelRecording()
     }
 
     private fun handleEvents(eng: MeshEngine, events: List<MeshEventFfi>, nowMs: ULong) {
@@ -381,8 +476,17 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nameById = peerList.associate { it.deviceIdHex to it.displayName }
 
+        // Measure duration for any received voice notes before state update
+        val durationsByMsgId = HashMap<String, Long>()
+        for (ev in events) {
+            if (ev is MeshEventFfi.DirectMessageReceived && ev.kind == MediaKindFfi.VOICE_NOTE) {
+                durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
+            }
+        }
+
         _uiState.update { cur ->
             var msgs = cur.messages
+            var unread = cur.unreadCounts
             var relayed = cur.relayedPacketsCount
             var status = cur.statusText
 
@@ -393,14 +497,13 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                         status = "Discovered ${ev.displayName} ($hopText)"
                     }
                     is MeshEventFfi.DirectMessageReceived -> {
+                        if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         val uiKind = ev.kind.toUi()
                         val sender = nameById[ev.fromHex] ?: "Mesh User"
-                        val bodyText = if (uiKind == MediaKindUi.TEXT) {
-                            String(ev.data, Charsets.UTF_8)
-                        } else if (uiKind == MediaKindUi.IMAGE) {
-                            "📷 Photo"
-                        } else {
-                            "🎤 Voice note"
+                        val bodyText = when (uiKind) {
+                            MediaKindUi.TEXT -> String(ev.data, Charsets.UTF_8)
+                            MediaKindUi.IMAGE -> "📷 Photo"
+                            MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
                         }
                         msgs = msgs + ChatMessageUiModel(
                             messageIdHex = ev.messageIdHex,
@@ -409,24 +512,25 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             kind = uiKind,
                             text = bodyText,
                             mediaBytes = if (uiKind == MediaKindUi.TEXT) null else ev.data,
+                            mediaDurationMs = durationsByMsgId[ev.messageIdHex] ?: 0L,
                             isOutgoing = false,
                             isGroup = false,
                             timestampMs = System.currentTimeMillis(),
                             status = MessageDeliveryState.RECEIVED,
                             hops = ev.hops.toInt(),
                         )
+                        if (cur.activeChatId != ev.fromHex || !cur.isAppForeground) {
+                            unread = unread + (ev.fromHex to ((unread[ev.fromHex] ?: 0) + 1))
+                        }
                         notifier.notifyMessage(sender, bodyText, ev.messageIdHex.hashCode())
                     }
-                    is MeshEventFfi.GroupMessageReceived -> {
-                        // Broadcast group channel removed; direct E2E chats only.
-                    }
+                    is MeshEventFfi.GroupMessageReceived -> Unit
                     is MeshEventFfi.MessageAcknowledged -> {
                         msgs = msgs.map { m ->
                             if (m.messageIdHex == ev.messageIdHex) m.copy(status = MessageDeliveryState.DELIVERED) else m
                         }
                     }
                     is MeshEventFfi.PacketForwarded -> {
-                        // Intermediate node relayed encrypted bytes without decrypting!
                         relayed += 1
                     }
                 }
@@ -434,6 +538,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             cur.copy(
                 peers = peerList,
                 messages = msgs,
+                unreadCounts = unread,
                 relayedPacketsCount = relayed,
                 statusText = status,
             )
