@@ -3,6 +3,7 @@ package com.meshchat.ui.screens
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -305,9 +307,8 @@ fun ChatsTab(
     )
 
     var query by remember { mutableStateOf("") }
-    var selectedChatId by remember { mutableStateOf<String?>(null) }
-    var chatContextMenu by remember { mutableStateOf<ChatRow?>(null) }
-    var chatPendingDelete by remember { mutableStateOf<ChatRow?>(null) }
+    var selectedChatIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var chatsPendingDelete by remember { mutableStateOf<List<ChatRow>?>(null) }
 
     val peerMap = state.peers.associateBy { it.deviceIdHex }
     val allChatIds = (state.peers.map { it.deviceIdHex } + state.messages.map { it.chatId }).distinct()
@@ -331,48 +332,18 @@ fun ChatsTab(
         .filterNot { it.id in state.hiddenChatIds }
         .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
 
-    val selectedChat = allRows.firstOrNull { it.id == selectedChatId }
+    val selectedChats = allRows.filter { it.id in selectedChatIds }
 
-    chatContextMenu?.let { chat ->
+    chatsPendingDelete?.let { chats ->
         AlertDialog(
-            onDismissRequest = { chatContextMenu = null },
+            onDismissRequest = { chatsPendingDelete = null },
             containerColor = MeshColors.CardSurface,
-            title = { Text(chat.title, color = MeshColors.PrimaryText) },
-            text = { Text("What would you like to do?", color = MeshColors.SecondaryText) },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            chatContextMenu = null
-                            selectedChatId = null
-                            onOpenContactInfo(chat.id)
-                        },
-                    ) {
-                        Text("View contact", color = MeshColors.PrimaryAccent)
-                    }
-                    TextButton(onClick = { chatContextMenu = null }) {
-                        Text("Cancel", color = MeshColors.SecondaryText)
-                    }
-                }
+            title = {
+                Text(
+                    if (chats.size == 1) "Delete chat with ${chats.first().title}?" else "Delete ${chats.size} chats?",
+                    color = MeshColors.PrimaryText,
+                )
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        chatContextMenu = null
-                        chatPendingDelete = chat
-                    },
-                ) {
-                    Text("Delete chat", color = MeshColors.Error)
-                }
-            },
-        )
-    }
-
-    chatPendingDelete?.let { chat ->
-        AlertDialog(
-            onDismissRequest = { chatPendingDelete = null },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Delete chat with ${chat.title}?", color = MeshColors.PrimaryText) },
             text = {
                 Text(
                     "This removes the conversation, unread count, and saved photos/voice notes from this device. It does not delete messages on the other person's phone.",
@@ -380,19 +351,19 @@ fun ChatsTab(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { chatPendingDelete = null }) {
+                TextButton(onClick = { chatsPendingDelete = null }) {
                     Text("Cancel", color = MeshColors.SecondaryText)
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDeleteChat(chat.id)
-                        selectedChatId = null
-                        chatPendingDelete = null
+                        chats.forEach { onDeleteChat(it.id) }
+                        selectedChatIds = emptySet()
+                        chatsPendingDelete = null
                     },
                 ) {
-                    Text("Delete chat", color = MeshColors.Error, fontWeight = FontWeight.SemiBold)
+                    Text(if (chats.size == 1) "Delete chat" else "Delete chats", color = MeshColors.Error, fontWeight = FontWeight.SemiBold)
                 }
             },
         )
@@ -403,6 +374,29 @@ fun ChatsTab(
             .fillMaxSize()
             .background(MeshColors.Background),
     ) {
+        if (selectedChats.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${selectedChats.size} selected", color = MeshColors.PrimaryText, fontSize = 18.sp,
+                    modifier = Modifier.weight(1f))
+                if (selectedChats.size == 1) {
+                    IconButton(onClick = {
+                        onOpenContactInfo(selectedChats.single().id)
+                        selectedChatIds = emptySet()
+                    }) {
+                        Icon(Icons.Default.Info, contentDescription = "View selected contact", tint = MeshColors.PrimaryText)
+                    }
+                }
+                IconButton(onClick = { chatsPendingDelete = selectedChats }) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete selected chats", tint = MeshColors.PrimaryText)
+                }
+                IconButton(onClick = { selectedChatIds = emptySet() }) {
+                    Icon(Icons.Default.Close, contentDescription = "Cancel chat selection", tint = MeshColors.PrimaryText)
+                }
+            }
+        }
         // Sleek WhatsApp-style pill search bar
         Surface(
             color = MeshColors.CardSurface,
@@ -434,30 +428,6 @@ fun ChatsTab(
             }
         }
 
-        if (selectedChat != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "${selectedChat.title} selected",
-                    color = MeshColors.PrimaryText,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(onClick = { chatPendingDelete = selectedChat }) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete selected chat", tint = MeshColors.Error)
-                }
-                IconButton(onClick = { selectedChatId = null }) {
-                    Icon(Icons.Default.Close, contentDescription = "Cancel chat selection", tint = MeshColors.SecondaryText)
-                }
-            }
-        }
-
         if (allRows.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -470,35 +440,32 @@ fun ChatsTab(
             LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(allRows, key = { it.id }) { row ->
                 val avatarBytes = state.peerProfiles[row.id]?.photoBytes
-                val isSelected = row.id == selectedChatId
+                val isSelected = row.id in selectedChatIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .combinedClickable(
                             onClick = {
-                                if (selectedChatId != null) {
-                                    selectedChatId = if (isSelected) null else row.id
+                                if (selectedChatIds.isNotEmpty()) {
+                                    selectedChatIds = if (isSelected) selectedChatIds - row.id else selectedChatIds + row.id
                                 } else {
                                     onOpenChat(row.id, row.title, row.subtitle, row.isGroup)
                                 }
                             },
                             onLongClick = {
-                                selectedChatId = row.id
-                                chatContextMenu = row
+                                selectedChatIds = selectedChatIds + row.id
                             },
                         )
                         .background(if (isSelected) MeshColors.PrimaryAccent.copy(alpha = 0.12f) else Color.Transparent)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(modifier = Modifier.clickable { onOpenContactInfo(row.id) }) {
-                        UserAvatar(
+                    UserAvatar(
                             name = row.title,
                             isGroup = row.isGroup,
                             photoBytes = avatarBytes,
                             sizeDp = 50,
                         )
-                    }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -706,7 +673,10 @@ fun ChatThreadScreen(
     var editTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var deleteTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var replyTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
+    var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteSelectedTarget by remember { mutableStateOf<List<ChatMessageUiModel>?>(null) }
     val threadMessages = state.messages.filter { it.chatId == chatId }
+    val selectedMessages = threadMessages.filter { it.messageIdHex in selectedMessageIds }
     val listState = rememberLazyListState()
 
     LaunchedEffect(threadMessages.size) {
@@ -947,6 +917,45 @@ fun ChatThreadScreen(
         )
     }
 
+    deleteSelectedTarget?.let { messages ->
+        AlertDialog(
+            onDismissRequest = { deleteSelectedTarget = null },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Delete ${messages.size} selected message${if (messages.size == 1) "" else "s"}?", color = MeshColors.PrimaryText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (messages.all { it.isOutgoing && !it.isDeleted }) {
+                        TextButton(
+                            onClick = {
+                                messages.forEach { onDeleteForEveryone(it.messageIdHex) }
+                                selectedMessageIds = emptySet()
+                                deleteSelectedTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Delete for everyone", color = MeshColors.Error, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            messages.forEach { onDeleteForMe(it.messageIdHex) }
+                            selectedMessageIds = emptySet()
+                            deleteSelectedTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete for me", color = MeshColors.PrimaryText, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteSelectedTarget = null }) {
+                    Text("Cancel", color = MeshColors.SecondaryText)
+                }
+            },
+        )
+    }
+
     fullScreenImageBytes?.let { imgBytes ->
         val fullBmp = remember(imgBytes) {
             BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)?.asImageBitmap()
@@ -989,27 +998,69 @@ fun ChatThreadScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MeshColors.TopBar),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                    if (selectedMessages.isNotEmpty()) {
+                        IconButton(onClick = { selectedMessageIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear message selection", tint = MeshColors.PrimaryText)
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MeshColors.PrimaryText)
+                        }
                     }
                 },
                 title = {
-                    val peerAvatar = state.peerProfiles[chatId]?.photoBytes
-                    val displayTitle = state.peers.firstOrNull { it.deviceIdHex == chatId }?.displayName
-                        ?: state.peerProfiles[chatId]?.displayName?.takeIf { it.isNotBlank() }
-                        ?: title
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenContactInfo)
-                            .padding(vertical = 4.dp),
-                    ) {
-                        UserAvatar(name = displayTitle, isGroup = isGroup, photoBytes = peerAvatar, sizeDp = 38)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text(displayTitle, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text("Tap here for contact info • $subtitle", color = MeshColors.SecondaryText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (selectedMessages.isNotEmpty()) {
+                        Text("${selectedMessages.size}", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        val peerAvatar = state.peerProfiles[chatId]?.photoBytes
+                        val displayTitle = state.peers.firstOrNull { it.deviceIdHex == chatId }?.displayName
+                            ?: state.peerProfiles[chatId]?.displayName?.takeIf { it.isNotBlank() }
+                            ?: title
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenContactInfo)
+                                .padding(vertical = 4.dp),
+                        ) {
+                            UserAvatar(name = displayTitle, isGroup = isGroup, photoBytes = peerAvatar, sizeDp = 38)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(displayTitle, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("Tap here for contact info • $subtitle", color = MeshColors.SecondaryText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                },
+                actions = {
+                    if (selectedMessages.size == 1) {
+                        val selected = selectedMessages.single()
+                        if (selected.kind == MediaKindUi.TEXT && !selected.isDeleted) {
+                            IconButton(onClick = {
+                                replyTargetMsg = selected
+                                selectedMessageIds = emptySet()
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = "Reply", tint = MeshColors.PrimaryText)
+                            }
+                        }
+                        if (selected.isOutgoing && selected.kind == MediaKindUi.TEXT && !selected.isDeleted) {
+                            IconButton(onClick = {
+                                editTargetMsg = selected
+                                selectedMessageIds = emptySet()
+                            }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit", tint = MeshColors.PrimaryText)
+                            }
+                        }
+                        IconButton(onClick = {
+                            infoTargetMsg = selected
+                            selectedMessageIds = emptySet()
+                        }) {
+                            Icon(Icons.Default.Info, contentDescription = "Message info", tint = MeshColors.PrimaryText)
+                        }
+                    }
+                    if (selectedMessages.isNotEmpty()) {
+                        IconButton(onClick = { deleteSelectedTarget = selectedMessages }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete selected messages", tint = MeshColors.PrimaryText)
                         }
                     }
                 },
@@ -1069,6 +1120,29 @@ fun ChatThreadScreen(
                     }
                 }
 
+                if (selectedMessages.size == 1) {
+                    Surface(
+                        color = MeshColors.TopBar,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
+                                TextButton(onClick = {
+                                    onReactToMessage(selectedMessages.single().messageIdHex, emoji)
+                                    selectedMessageIds = emptySet()
+                                }) {
+                                    Text(emoji, fontSize = 20.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
@@ -1078,7 +1152,31 @@ fun ChatThreadScreen(
                         WhatsAppBubble(
                             msg = msg,
                             playback = state.voicePlayback,
-                            onBubbleClick = { actionTargetMsg = msg },
+                            selected = msg.messageIdHex in selectedMessageIds,
+                            onBubbleClick = {
+                                if (selectedMessageIds.isNotEmpty()) {
+                                    selectedMessageIds = if (msg.messageIdHex in selectedMessageIds) {
+                                        selectedMessageIds - msg.messageIdHex
+                                    } else {
+                                        selectedMessageIds + msg.messageIdHex
+                                    }
+                                } else {
+                                    // A normal tap should not open a message menu; long-press selects it.
+                                }
+                            },
+                            onLongPress = {
+                                selectedMessageIds = if (msg.messageIdHex in selectedMessageIds) {
+                                    selectedMessageIds - msg.messageIdHex
+                                } else {
+                                    selectedMessageIds + msg.messageIdHex
+                                }
+                            },
+                            onSwipeReply = {
+                                if (msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
+                                    replyTargetMsg = msg
+                                    selectedMessageIds = emptySet()
+                                }
+                            },
                             onToggleVoice = { bytes -> onPlayVoiceNote(msg.messageIdHex, bytes) },
                         )
                     }
@@ -1279,7 +1377,10 @@ private fun MessageActionRow(
 private fun WhatsAppBubble(
     msg: ChatMessageUiModel,
     playback: com.meshchat.media.VoicePlaybackSnapshot,
+    selected: Boolean,
     onBubbleClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwipeReply: () -> Unit,
     onToggleVoice: (ByteArray) -> Unit,
 ) {
     val bubbleShape = if (msg.isOutgoing) {
@@ -1297,11 +1398,35 @@ private fun WhatsAppBubble(
             shape = bubbleShape,
             modifier = Modifier
                 .widthIn(min = 120.dp, max = 290.dp)
+                .border(
+                    width = if (selected) 2.dp else 0.dp,
+                    color = if (selected) MeshColors.PrimaryAccent else Color.Transparent,
+                    shape = bubbleShape,
+                )
                 .clip(bubbleShape)
                 .combinedClickable(
                     onClick = onBubbleClick,
-                    onLongClick = onBubbleClick,
-                ),
+                    onLongClick = onLongPress,
+                )
+                .pointerInput(msg.messageIdHex) {
+                    var rightwardDrag = 0f
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            if (dragAmount > 0f) {
+                                rightwardDrag += dragAmount
+                                if (rightwardDrag >= 64.dp.toPx()) {
+                                    onSwipeReply()
+                                    rightwardDrag = 0f
+                                }
+                            } else {
+                                rightwardDrag = 0f
+                            }
+                            change.consume()
+                        },
+                        onDragEnd = { rightwardDrag = 0f },
+                        onDragCancel = { rightwardDrag = 0f },
+                    )
+                },
         ) {
             Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                 if (!msg.isOutgoing && msg.isGroup) {
