@@ -19,10 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.window.Popup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -675,6 +678,7 @@ fun ChatThreadScreen(
     var replyTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deleteSelectedTarget by remember { mutableStateOf<List<ChatMessageUiModel>?>(null) }
+    var reactionPickerMessageId by remember { mutableStateOf<String?>(null) }
     val threadMessages = state.messages.filter { it.chatId == chatId }
     val selectedMessages = threadMessages.filter { it.messageIdHex in selectedMessageIds }
     val listState = rememberLazyListState()
@@ -1096,64 +1100,49 @@ fun ChatThreadScreen(
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                // WhatsApp-style end-to-end encryption notice pill
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        color = MeshColors.CardSurface.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "End-to-end encrypted. Relay phones cannot read this chat.",
-                                color = MeshColors.SecondaryText,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
-
-                if (selectedMessages.size == 1) {
-                    Surface(
-                        color = MeshColors.TopBar,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                        shape = RoundedCornerShape(22.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
-                                TextButton(onClick = {
-                                    onReactToMessage(selectedMessages.single().messageIdHex, emoji)
-                                    selectedMessageIds = emptySet()
-                                }) {
-                                    Text(emoji, fontSize = 20.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    item(key = "encryption-notice") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                color = MeshColors.CardSurface.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = MeshColors.Warning, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "End-to-end encrypted. Relay phones cannot read this chat.",
+                                        color = MeshColors.SecondaryText,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     items(threadMessages, key = { it.messageIdHex }) { msg ->
                         WhatsAppBubble(
                             msg = msg,
                             playback = state.voicePlayback,
                             selected = msg.messageIdHex in selectedMessageIds,
+                            showReactionPopup = reactionPickerMessageId == msg.messageIdHex,
+                            onDismissReactionPopup = { reactionPickerMessageId = null },
+                            onReact = { emoji ->
+                                onReactToMessage(msg.messageIdHex, emoji)
+                                reactionPickerMessageId = null
+                                selectedMessageIds = emptySet()
+                            },
                             onBubbleClick = {
+                                reactionPickerMessageId = null
                                 if (selectedMessageIds.isNotEmpty()) {
                                     selectedMessageIds = if (msg.messageIdHex in selectedMessageIds) {
                                         selectedMessageIds - msg.messageIdHex
@@ -1165,13 +1154,16 @@ fun ChatThreadScreen(
                                 }
                             },
                             onLongPress = {
-                                selectedMessageIds = if (msg.messageIdHex in selectedMessageIds) {
+                                val wasSelected = msg.messageIdHex in selectedMessageIds
+                                selectedMessageIds = if (wasSelected) {
                                     selectedMessageIds - msg.messageIdHex
                                 } else {
                                     selectedMessageIds + msg.messageIdHex
                                 }
+                                reactionPickerMessageId = if (wasSelected) null else msg.messageIdHex
                             },
                             onSwipeReply = {
+                                reactionPickerMessageId = null
                                 if (msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
                                     replyTargetMsg = msg
                                     selectedMessageIds = emptySet()
@@ -1378,6 +1370,9 @@ private fun WhatsAppBubble(
     msg: ChatMessageUiModel,
     playback: com.meshchat.media.VoicePlaybackSnapshot,
     selected: Boolean,
+    showReactionPopup: Boolean,
+    onDismissReactionPopup: () -> Unit,
+    onReact: (String) -> Unit,
     onBubbleClick: () -> Unit,
     onLongPress: () -> Unit,
     onSwipeReply: () -> Unit,
@@ -1389,45 +1384,50 @@ private fun WhatsAppBubble(
         RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
     }
 
+    val density = LocalDensity.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (msg.isOutgoing) Arrangement.End else Arrangement.Start,
     ) {
-        Surface(
-            color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
-            shape = bubbleShape,
-            modifier = Modifier
-                .widthIn(min = 120.dp, max = 290.dp)
-                .border(
-                    width = if (selected) 2.dp else 0.dp,
-                    color = if (selected) MeshColors.PrimaryAccent else Color.Transparent,
-                    shape = bubbleShape,
-                )
-                .clip(bubbleShape)
-                .combinedClickable(
-                    onClick = onBubbleClick,
-                    onLongClick = onLongPress,
-                )
-                .pointerInput(msg.messageIdHex) {
-                    var rightwardDrag = 0f
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            if (dragAmount > 0f) {
-                                rightwardDrag += dragAmount
-                                if (rightwardDrag >= 64.dp.toPx()) {
-                                    onSwipeReply()
-                                    rightwardDrag = 0f
-                                }
-                            } else {
-                                rightwardDrag = 0f
-                            }
-                            change.consume()
-                        },
-                        onDragEnd = { rightwardDrag = 0f },
-                        onDragCancel = { rightwardDrag = 0f },
+        Box {
+            Surface(
+                color = if (msg.isOutgoing) MeshColors.OutgoingBubble else MeshColors.IncomingBubble,
+                shape = bubbleShape,
+                modifier = Modifier
+                    .widthIn(min = 120.dp, max = 290.dp)
+                    .border(
+                        width = if (selected) 2.dp else 0.dp,
+                        color = if (selected) MeshColors.PrimaryAccent else Color.Transparent,
+                        shape = bubbleShape,
                     )
-                },
-        ) {
+                    .clip(bubbleShape)
+                    .combinedClickable(
+                        onClick = onBubbleClick,
+                        onLongClick = onLongPress,
+                    )
+                    .pointerInput(msg.messageIdHex) {
+                        var horizontalDrag = 0f
+                        var replied = false
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, dragAmount ->
+                                horizontalDrag += dragAmount
+                                if (!replied && horizontalDrag <= -64.dp.toPx()) {
+                                    onSwipeReply()
+                                    replied = true
+                                }
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                horizontalDrag = 0f
+                                replied = false
+                            },
+                            onDragCancel = {
+                                horizontalDrag = 0f
+                                replied = false
+                            },
+                        )
+                    },
+            ) {
             Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
                 if (!msg.isOutgoing && msg.isGroup) {
                     Text(
@@ -1589,6 +1589,35 @@ private fun WhatsAppBubble(
                     if (msg.isOutgoing && !msg.isDeleted) {
                         Spacer(Modifier.width(4.dp))
                         DeliveryTicksIcon(status = msg.status, sizeDp = 14)
+                    }
+                }
+            }
+        }
+            if (showReactionPopup) {
+                Popup(
+                    alignment = Alignment.TopCenter,
+                    offset = IntOffset(0, (-54f * density.density).toInt()),
+                    onDismissRequest = onDismissReactionPopup,
+                ) {
+                    Surface(
+                        color = MeshColors.TopBar,
+                        shape = RoundedCornerShape(28.dp),
+                        shadowElevation = 12.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
+                                Text(
+                                    emoji,
+                                    modifier = Modifier
+                                        .clickable { onReact(emoji) }
+                                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                                    fontSize = 22.sp,
+                                )
+                            }
+                        }
                     }
                 }
             }

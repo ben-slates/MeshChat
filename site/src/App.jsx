@@ -8,7 +8,6 @@ import {
   Cpu,
   Download,
   ExternalLink,
-  Film,
   Fingerprint,
   Github,
   KeyRound,
@@ -182,7 +181,6 @@ export default function App() {
 
           <nav className="hidden items-center gap-8 text-sm font-medium text-[#A1A1AA] md:flex">
             <a href="#features" className="hover:text-white transition">Features</a>
-            <a href="#video" className="hover:text-white transition">Launch Video</a>
             <a href="#how-it-works" className="hover:text-white transition">How It Works</a>
             <a href="#faq" className="hover:text-white transition">FAQ</a>
           </nav>
@@ -246,14 +244,6 @@ export default function App() {
                 </span>
               </a>
 
-              <a
-                href="#video"
-                className="glass-card inline-flex items-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-semibold text-white hover:border-white/25 transition"
-              >
-                <Film className="h-4 w-4 text-cyan-300" />
-                Watch Launch Video
-              </a>
-
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
@@ -296,39 +286,6 @@ export default function App() {
           >
             <HeroPhoneMockup />
           </motion.div>
-        </div>
-      </section>
-
-      {/* Launch Video Showcase (/brag + Hyperframes) */}
-      <section id="video" className="border-b border-white/10 py-16 sm:py-20">
-        <div className="mx-auto max-w-5xl px-4 sm:px-6">
-          <div className="mb-8 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">Product Film</p>
-              <h2 className="font-display mt-2 text-2xl font-bold text-white sm:text-3xl">
-                See MeshChat in 20 Seconds
-              </h2>
-            </div>
-            <p className="text-xs text-[#A1A1AA]">
-              Rendered locally with <span className="text-white font-medium">Hyperframes</span> using the MeshChat dark UI.
-            </p>
-          </div>
-
-          <div className="glass-card overflow-hidden rounded-3xl p-2 shadow-[0_25px_80px_-20px_rgba(99,102,241,0.35)]">
-            <video
-              src={`${import.meta.env.BASE_URL}meshchat-launch.mp4`}
-              poster={`${import.meta.env.BASE_URL}meshchat-poster.jpg`}
-              controls
-              playsInline
-              preload="auto"
-              className="aspect-video w-full rounded-2xl bg-[#09090B] object-cover"
-            >
-              Your browser cannot play the video.{' '}
-              <a href={`${import.meta.env.BASE_URL}meshchat-launch.mp4`} className="text-cyan-300 underline">
-                Open or download the MP4
-              </a>.
-            </video>
-          </div>
         </div>
       </section>
 
@@ -630,7 +587,6 @@ export default function App() {
             <ul className="mt-3 space-y-2 text-xs">
               <li><a href="#features" className="hover:text-white transition">Features</a></li>
               <li><a href="#how-it-works" className="hover:text-white transition">How It Works</a></li>
-              <li><a href="#video" className="hover:text-white transition">Launch Video</a></li>
               <li><a href={releaseInfo.apkUrl} download="MeshChat.apk" className="hover:text-white transition">Download APK</a></li>
             </ul>
           </div>
