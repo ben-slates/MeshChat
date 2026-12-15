@@ -1,6 +1,5 @@
 package com.meshchat.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -45,12 +43,8 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -63,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,24 +112,13 @@ fun DeliveryTicksIcon(
     )
 }
 
-private fun formatDuration(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val mins = totalSec / 60L
-    val secs = totalSec % 60L
-    return String.format(Locale.US, "%d:%02d", mins, secs)
-}
-
-/** Reusable circular WhatsApp-style avatar with optional photo, initial, or group icon. */
+/** Text-only circular avatar using initials or the group glyph. */
 @Composable
 fun UserAvatar(
     name: String,
     isGroup: Boolean = false,
-    photoBytes: ByteArray? = null,
     sizeDp: Int = 48,
 ) {
-    val bmp = remember(photoBytes) {
-        photoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-    }
     val bg = if (isGroup) MeshColors.PrimaryAccent else avatarColorFor(name)
     Box(
         modifier = Modifier
@@ -146,14 +128,6 @@ fun UserAvatar(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            bmp != null -> {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = "Profile photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape),
-                )
-            }
             isGroup -> {
                 Icon(Icons.Default.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size((sizeDp * 0.54f).dp))
             }
@@ -252,7 +226,7 @@ fun WelcomeSetupScreen(
         Text("Welcome to MeshChat", color = MeshColors.PrimaryText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "End-to-end encrypted offline chat over Bluetooth.\nSend messages, photos & voice notes across nearby phones with zero Wi-Fi or Internet.",
+            "End-to-end encrypted text chat over Bluetooth.\nMessage nearby phones through the mesh with zero Wi-Fi or Internet.",
             color = MeshColors.SecondaryText,
             fontSize = 14.sp,
         )
@@ -318,7 +292,7 @@ fun ChatsTab(
 
     val allRows = allChatIds.map { cid ->
         val peer = peerMap[cid]
-        val last = state.messages.lastOrNull { it.chatId == cid }
+        val last = state.messages.lastOrNull { it.chatId == cid && it.kind == MediaKindUi.TEXT }
         val title = peer?.displayName
             ?: state.knownPeerNames[cid]
             ?: last?.takeIf { !it.isOutgoing }?.senderName
@@ -349,7 +323,7 @@ fun ChatsTab(
             },
             text = {
                 Text(
-                    "This removes the conversation, unread count, and saved photos/voice notes from this device. It does not delete messages on the other person's phone.",
+            "This removes the conversation and unread count from this device. It does not delete messages on the other person's phone.",
                     color = MeshColors.SecondaryText,
                 )
             },
@@ -442,7 +416,6 @@ fun ChatsTab(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(allRows, key = { it.id }) { row ->
-                val avatarBytes = state.peerProfiles[row.id]?.photoBytes
                 val isSelected = row.id in selectedChatIds
                 Row(
                     modifier = Modifier
@@ -466,7 +439,6 @@ fun ChatsTab(
                     UserAvatar(
                             name = row.title,
                             isGroup = row.isGroup,
-                            photoBytes = avatarBytes,
                             sizeDp = 50,
                         )
                     Spacer(Modifier.width(14.dp))
@@ -500,8 +472,6 @@ fun ChatsTab(
                             val preview = when {
                                 last == null -> row.subtitle
                                 last.isDeleted -> last.text
-                                last.kind == MediaKindUi.IMAGE -> "📷 Photo"
-                                last.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note (${formatDuration(last.mediaDurationMs)})"
                                 else -> last.text
                             }
                             Text(
@@ -618,7 +588,6 @@ fun NearbyTab(
                             Box(modifier = Modifier.clickable { onOpenContactInfo(peer.deviceIdHex) }) {
                                 UserAvatar(
                                     name = peer.displayName,
-                                    photoBytes = profile?.photoBytes,
                                     sizeDp = 46,
                                 )
                             }
@@ -647,7 +616,7 @@ fun NearbyTab(
     }
 }
 
-/** WhatsApp-Style Chat Thread Screen (Text, Photos, Voice Notes, Blue Double-Ticks) */
+/** Text-only encrypted chat thread with replies, reactions, and delivery receipts. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatThreadScreen(
@@ -658,10 +627,6 @@ fun ChatThreadScreen(
     state: MeshUiState,
     onSendText: (String, ChatMessageUiModel?) -> Unit,
     onReactToMessage: (messageId: String, emoji: String) -> Unit,
-    onPickImage: () -> Unit,
-    onToggleVoiceRecord: () -> Unit,
-    onCancelVoiceRecord: () -> Unit,
-    onPlayVoiceNote: (String, ByteArray) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onDeleteForMe: (String) -> Unit,
     onDeleteForEveryone: (String) -> Unit,
@@ -670,7 +635,6 @@ fun ChatThreadScreen(
     onBack: () -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
-    var fullScreenImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var actionTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var infoTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
     var editTargetMsg by remember { mutableStateOf<ChatMessageUiModel?>(null) }
@@ -679,7 +643,7 @@ fun ChatThreadScreen(
     var selectedMessageIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var deleteSelectedTarget by remember { mutableStateOf<List<ChatMessageUiModel>?>(null) }
     var reactionPickerMessageId by remember { mutableStateOf<String?>(null) }
-    val threadMessages = state.messages.filter { it.chatId == chatId }
+    val threadMessages = state.messages.filter { it.chatId == chatId && it.kind == MediaKindUi.TEXT }
     val selectedMessages = threadMessages.filter { it.messageIdHex in selectedMessageIds }
     val listState = rememberLazyListState()
 
@@ -689,7 +653,7 @@ fun ChatThreadScreen(
         }
     }
 
-    // 1. WhatsApp-style Message Action Menu (Click on any message -> Info, Edit, Delete, Copy, View Photo)
+    // 1. Message action menu (Info, Edit, Delete, Copy)
     actionTargetMsg?.let { msg ->
         AlertDialog(
             onDismissRequest = { actionTargetMsg = null },
@@ -704,12 +668,6 @@ fun ChatThreadScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (msg.kind == MediaKindUi.IMAGE && !msg.isDeleted && msg.mediaBytes != null) {
-                        MessageActionRow(Icons.Default.PhotoSizeSelectLarge, "View full photo") {
-                            fullScreenImageBytes = msg.mediaBytes
-                            actionTargetMsg = null
-                        }
-                    }
                     if (msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
                         MessageActionRow(Icons.AutoMirrored.Filled.Reply, "Reply") {
                             replyTargetMsg = msg
@@ -777,12 +735,7 @@ fun ChatThreadScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = when {
-                                liveMsg.isDeleted -> liveMsg.text
-                                liveMsg.kind == MediaKindUi.IMAGE -> "📷 Photo"
-                                liveMsg.kind == MediaKindUi.VOICE_NOTE -> "🎤 Voice note (${formatDuration(liveMsg.mediaDurationMs)})"
-                                else -> liveMsg.text
-                            },
+                            text = liveMsg.text,
                             color = MeshColors.PrimaryText,
                             fontSize = 14.sp,
                             maxLines = 3,
@@ -960,41 +913,6 @@ fun ChatThreadScreen(
         )
     }
 
-    fullScreenImageBytes?.let { imgBytes ->
-        val fullBmp = remember(imgBytes) {
-            BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.size)?.asImageBitmap()
-        }
-        androidx.compose.ui.window.Dialog(onDismissRequest = { fullScreenImageBytes = null }) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black),
-            ) {
-                if (fullBmp != null) {
-                    Image(
-                        bitmap = fullBmp,
-                        contentDescription = "Full photo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 240.dp, max = 520.dp),
-                    )
-                }
-                IconButton(
-                    onClick = { fullScreenImageBytes = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-                }
-            }
-        }
-    }
-
     Scaffold(
         containerColor = MeshColors.Background,
         contentWindowInsets = WindowInsets.statusBars,
@@ -1016,7 +934,6 @@ fun ChatThreadScreen(
                     if (selectedMessages.isNotEmpty()) {
                         Text("${selectedMessages.size}", color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold)
                     } else {
-                        val peerAvatar = state.peerProfiles[chatId]?.photoBytes
                         val displayTitle = state.peers.firstOrNull { it.deviceIdHex == chatId }?.displayName
                             ?: state.peerProfiles[chatId]?.displayName?.takeIf { it.isNotBlank() }
                             ?: title
@@ -1027,7 +944,7 @@ fun ChatThreadScreen(
                                 .clickable(onClick = onOpenContactInfo)
                                 .padding(vertical = 4.dp),
                         ) {
-                            UserAvatar(name = displayTitle, isGroup = isGroup, photoBytes = peerAvatar, sizeDp = 38)
+                            UserAvatar(name = displayTitle, isGroup = isGroup, sizeDp = 38)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(displayTitle, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -1132,7 +1049,6 @@ fun ChatThreadScreen(
                     items(threadMessages, key = { it.messageIdHex }) { msg ->
                         WhatsAppBubble(
                             msg = msg,
-                            playback = state.voicePlayback,
                             selected = msg.messageIdHex in selectedMessageIds,
                             showReactionPopup = reactionPickerMessageId == msg.messageIdHex,
                             onDismissReactionPopup = { reactionPickerMessageId = null },
@@ -1169,95 +1085,11 @@ fun ChatThreadScreen(
                                     selectedMessageIds = emptySet()
                                 }
                             },
-                            onToggleVoice = { bytes -> onPlayVoiceNote(msg.messageIdHex, bytes) },
                         )
                     }
                 }
 
-                if (state.isRecordingVoice) {
-                    // WhatsApp-style Live Voice Note Recorder Bar with amplitude waveform, timer, Cancel & Send
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Surface(
-                            color = MeshColors.CardSurface,
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .border(0.7.dp, MeshColors.Error.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            ) {
-                                IconButton(
-                                    onClick = onCancelVoiceRecord,
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Default.DeleteOutline,
-                                        contentDescription = "Cancel Recording",
-                                        tint = MeshColors.Error,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                                Box(
-                                    Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(MeshColors.Error)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    formatDuration(state.recordingElapsedMs),
-                                    color = MeshColors.PrimaryText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                // Live mic amplitude waveform progress bars
-                                Row(
-                                    modifier = Modifier.weight(1f).height(26.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    val bars = if (state.recordingWaveform.isEmpty()) List(24) { 0.12f } else state.recordingWaveform
-                                    for (amp in bars) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height((4f + amp * 20f).dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(MeshColors.PrimaryAccent)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                            }
-                        }
-
-                        Spacer(Modifier.width(6.dp))
-
-                        IconButton(
-                            onClick = onToggleVoiceRecord,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(MeshColors.PrimaryAccent),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send Voice Note",
-                                tint = Color.White,
-                            )
-                        }
-                    }
-                } else {
-                    // Sleek WhatsApp-style bottom composer pill
+                // Text-only composer
                     replyTargetMsg?.let { replied ->
                         Surface(
                             color = MeshColors.CardSurface,
@@ -1270,7 +1102,7 @@ fun ChatThreadScreen(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Replying to ${replied.senderName}", color = MeshColors.PrimaryAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(replied.text.ifBlank { if (replied.kind == MediaKindUi.IMAGE) "Photo" else "Voice note" }, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(replied.text, color = MeshColors.SecondaryText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = { replyTargetMsg = null }) {
                                     Icon(Icons.Default.Close, contentDescription = "Cancel reply", tint = MeshColors.SecondaryText)
@@ -1306,9 +1138,6 @@ fun ChatThreadScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
-                                IconButton(onClick = onPickImage) {
-                                    Icon(Icons.Default.CameraAlt, contentDescription = "Send Photo", tint = MeshColors.SecondaryText)
-                                }
                             }
                         }
 
@@ -1321,23 +1150,21 @@ fun ChatThreadScreen(
                                     onSendText(draft, replyTargetMsg)
                                     draft = ""
                                     replyTargetMsg = null
-                                } else {
-                                    onToggleVoiceRecord()
                                 }
                             },
+                            enabled = hasText,
                             modifier = Modifier
                                 .size(46.dp)
                                 .clip(CircleShape)
                                 .background(MeshColors.PrimaryAccent),
                         ) {
                             Icon(
-                                imageVector = if (hasText) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
-                                contentDescription = "Send or Voice Note",
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send message",
                                 tint = Color.White,
                             )
                         }
                     }
-                }
             }
         }
     }
@@ -1368,7 +1195,6 @@ private fun MessageActionRow(
 @Composable
 private fun WhatsAppBubble(
     msg: ChatMessageUiModel,
-    playback: com.meshchat.media.VoicePlaybackSnapshot,
     selected: Boolean,
     showReactionPopup: Boolean,
     onDismissReactionPopup: () -> Unit,
@@ -1376,7 +1202,6 @@ private fun WhatsAppBubble(
     onBubbleClick: () -> Unit,
     onLongPress: () -> Unit,
     onSwipeReply: () -> Unit,
-    onToggleVoice: (ByteArray) -> Unit,
 ) {
     val bubbleShape = if (msg.isOutgoing) {
         RoundedCornerShape(topStart = 14.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
@@ -1473,93 +1298,8 @@ private fun WhatsAppBubble(
                             fontStyle = FontStyle.Italic,
                         )
                     }
-                } else when (msg.kind) {
-                    MediaKindUi.TEXT -> {
-                        Text(msg.text, color = MeshColors.PrimaryText, fontSize = 15.sp)
-                    }
-                    MediaKindUi.IMAGE -> {
-                        val bmp = remember(msg.messageIdHex) {
-                            msg.mediaBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-                        }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "Photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 120.dp, max = 240.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                            )
-                        } else {
-                            Text(msg.text, color = MeshColors.PrimaryText, fontSize = 14.sp)
-                        }
-                    }
-                    MediaKindUi.VOICE_NOTE -> {
-                        val isThisNote = playback.playingMessageId == msg.messageIdHex
-                        val isPlaying = isThisNote && playback.isPlaying
-                        val totalMs = if (isThisNote && playback.durationMs > 0L) playback.durationMs else msg.mediaDurationMs
-                        val posMs = if (isThisNote) playback.positionMs else 0L
-                        val progress = if (totalMs > 0L && isThisNote) (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
-                        val barHeights = listOf(0.35f, 0.7f, 0.5f, 0.9f, 0.6f, 0.4f, 0.85f, 0.95f, 0.55f, 0.75f, 0.45f, 0.85f, 0.65f, 0.35f, 0.75f, 0.5f, 0.8f, 0.4f)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .widthIn(min = 210.dp)
-                                .padding(vertical = 4.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MeshColors.PrimaryAccent)
-                                    .clickable { msg.mediaBytes?.let(onToggleVoice) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().height(22.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    barHeights.forEachIndexed { idx, h ->
-                                        val frac = (idx + 1).toFloat() / barHeights.size.toFloat()
-                                        val filled = frac <= progress
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height((5f + h * 16f).dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(
-                                                    if (filled) MeshColors.ReadTickBlue
-                                                    else MeshColors.PrimaryText.copy(alpha = 0.35f)
-                                                )
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = if (isThisNote && totalMs > 0L) {
-                                        "${formatDuration(posMs)} / ${formatDuration(totalMs)}"
-                                    } else if (totalMs > 0L) {
-                                        formatDuration(totalMs)
-                                    } else {
-                                        "Voice note"
-                                    },
-                                    color = MeshColors.SecondaryText,
-                                    fontSize = 11.sp,
-                                )
-                            }
-                        }
-                    }
+                } else {
+                    Text(msg.text, color = MeshColors.PrimaryText, fontSize = 15.sp)
                 }
 
                 if (msg.reactions.isNotEmpty()) {
@@ -1725,7 +1465,6 @@ fun SimpleSettingsTab(
         ) {
             UserAvatar(
                 name = state.displayName,
-                photoBytes = state.profilePhotoBytes,
                 sizeDp = 62,
             )
             Spacer(Modifier.width(16.dp))
@@ -1758,7 +1497,7 @@ fun SimpleSettingsTab(
         SettingsNavRow(
             icon = Icons.Default.Person,
             title = "Profile",
-            subtitle = "Edit display name, bio, and profile photo",
+            subtitle = "Edit display name and bio",
             onClick = onOpenEditProfile,
         )
 

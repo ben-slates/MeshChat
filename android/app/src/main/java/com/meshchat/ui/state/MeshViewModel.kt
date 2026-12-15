@@ -3,14 +3,10 @@ package com.meshchat.ui.state
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.meshchat.bluetooth.BluetoothMeshEngine
-import com.meshchat.media.ImageCompressor
 import com.meshchat.media.MessageNotifier
-import com.meshchat.media.VoiceNoteManager
-import com.meshchat.media.VoicePlaybackSnapshot
 import com.meshchat.security.ChatHistoryStore
 import com.meshchat.security.KeystoreIdentityStore
 import com.meshchat.service.MeshForegroundService
@@ -45,7 +41,6 @@ data class PeerProfileUiModel(
     val deviceIdHex: String,
     val displayName: String,
     val bio: String = "",
-    val photoBytes: ByteArray? = null,
     val updatedAtMs: Long = 0L,
 )
 
@@ -79,14 +74,9 @@ data class MeshUiState(
     val publicKeyHex: String = "",
     val displayName: String = "",
     val bio: String = "Hey there! I am using MeshChat.",
-    val profilePhotoBytes: ByteArray? = null,
     val isMeshRunning: Boolean = false,
     val connectedBtNeighbors: Int = 0,
     val relayedPacketsCount: Int = 0,
-    val isRecordingVoice: Boolean = false,
-    val recordingElapsedMs: Long = 0L,
-    val recordingWaveform: List<Float> = emptyList(),
-    val voicePlayback: VoicePlaybackSnapshot = VoicePlaybackSnapshot(),
     val foregroundServiceEnabled: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
@@ -111,30 +101,24 @@ data class MeshUiState(
 /**
  * Bluetooth-Only Offline Multi-Hop Mesh ViewModel.
  * - Intermediate phones relay raw encrypted packets over BLE GATT without being able
- *   to decrypt direct messages, images, or voice notes (ChaCha20-Poly1305 + X25519 + Ed25519).
+ *   to decrypt direct text messages (ChaCha20-Poly1305 + X25519 + Ed25519).
  */
 class MeshViewModel(application: Application) : AndroidViewModel(application) {
 
     private val btMesh = BluetoothMeshEngine(application.applicationContext)
-    private val voiceNotes = VoiceNoteManager(application.applicationContext)
     private val notifier = MessageNotifier(application.applicationContext)
     private val keystore = KeystoreIdentityStore(application.applicationContext)
     private val historyStore = ChatHistoryStore(application.applicationContext)
     private val persistMutex = Mutex()
     private val profilePrefs = application.getSharedPreferences("meshchat_profile", android.content.Context.MODE_PRIVATE)
-    private val avatarFile = java.io.File(application.filesDir, "profile_avatar.jpg")
     private var engine: MeshEngine? = null
     private var txLoopJob: Job? = null
-    private var recordingTickerJob: Job? = null
-    private var playbackTickerJob: Job? = null
-    private var pendingImageChatId: String? = null
     private val sentProfileRevisions = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val _uiState = MutableStateFlow(
         MeshUiState(
             hasIdentity = keystore.hasStoredIdentity(),
             bio = profilePrefs.getString("bio", "Hey there! I am using MeshChat.") ?: "Hey there! I am using MeshChat.",
-            profilePhotoBytes = if (avatarFile.exists()) runCatching { avatarFile.readBytes() }.getOrNull() else null,
             biometricLockEnabled = profilePrefs.getBoolean("biometric_lock", false),
         )
     )
@@ -204,18 +188,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun currentProfileRevision(cur: MeshUiState = _uiState.value): String =
-        "${cur.displayName}|${cur.bio}|${cur.profilePhotoBytes?.contentHashCode() ?: 0}"
+        "${cur.displayName}|${cur.bio}"
 
     private fun buildProfileSyncBytes(cur: MeshUiState = _uiState.value): ByteArray {
         val obj = org.json.JSONObject().apply {
             put("name", cur.displayName)
             put("bio", cur.bio)
-            val thumb = cur.profilePhotoBytes?.let { raw ->
-                ImageCompressor.compressBytesToThumbnailJpeg(raw) ?: raw.takeIf { it.size <= 14_000 }
-            }
-            if (thumb != null && thumb.isNotEmpty()) {
-                put("avatar_b64", Base64.encodeToString(thumb, Base64.NO_WRAP))
-            }
         }
         return obj.toString().toByteArray(Charsets.UTF_8)
     }
@@ -381,18 +359,11 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         val removedMessageIds = _uiState.value.messages
             .filter { it.chatId == chatId }
             .map { it.messageIdHex }
-        val playingMessageId = _uiState.value.voicePlayback.playingMessageId
-        if (playingMessageId in removedMessageIds) {
-            voiceNotes.stopPlayback()
-            playbackTickerJob?.cancel()
-        }
-
         _uiState.update { cur ->
             cur.copy(
                 messages = cur.messages.filterNot { it.chatId == chatId },
                 unreadCounts = cur.unreadCounts - chatId,
                 hiddenChatIds = cur.hiddenChatIds + chatId,
-                voicePlayback = if (playingMessageId in removedMessageIds) VoicePlaybackSnapshot() else cur.voicePlayback,
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -432,16 +403,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             }
             sendControlJson(chatId, obj)
         }
-    }
-
-    fun setPendingImageChat(chatId: String?) {
-        pendingImageChatId = chatId
-    }
-
-    fun consumePendingImageChat(): String? {
-        val target = pendingImageChatId ?: _uiState.value.activeChatId
-        pendingImageChatId = null
-        return target
     }
 
     fun ensureBluetoothMeshStarted() {
@@ -574,95 +535,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
-    fun sendImageUri(chatId: String, uri: Uri, onError: (String) -> Unit = {}) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val jpeg = ImageCompressor.compressUriToJpeg(getApplication(), uri)
-            if (jpeg == null || jpeg.isEmpty()) {
-                val msg = "Could not read or compress selected image"
-                _uiState.update { it.copy(statusText = msg) }
-                launch(Dispatchers.Main) { onError(msg) }
-                return@launch
-            }
-            sendMediaInternal(chatId, MediaKindFfi.IMAGE, MediaKindUi.IMAGE, jpeg, "Photo (${jpeg.size / 1024} KB)")
-        }
-    }
-
-    fun toggleVoiceRecording(chatId: String) {
-        if (!_uiState.value.isRecordingVoice) {
-            if (voiceNotes.startRecording()) {
-                _uiState.update {
-                    it.copy(
-                        isRecordingVoice = true,
-                        recordingElapsedMs = 0L,
-                        recordingWaveform = List(26) { 0.1f },
-                    )
-                }
-                recordingTickerJob?.cancel()
-                recordingTickerJob = viewModelScope.launch(Dispatchers.Main) {
-                    while (isActive && _uiState.value.isRecordingVoice) {
-                        val elapsed = voiceNotes.recordingElapsedMs()
-                        val amp = voiceNotes.currentAmplitudeNormalized()
-                        _uiState.update { cur ->
-                            val nextWave = (cur.recordingWaveform.drop(1) + amp).takeLast(26)
-                            cur.copy(recordingElapsedMs = elapsed, recordingWaveform = nextWave)
-                        }
-                        delay(75)
-                    }
-                }
-            } else {
-                _uiState.update { it.copy(statusText = "Mic unavailable for voice note") }
-            }
-        } else {
-            recordingTickerJob?.cancel()
-            _uiState.update {
-                it.copy(isRecordingVoice = false, recordingElapsedMs = 0L, recordingWaveform = emptyList())
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                val recorded = voiceNotes.stopRecordingAndRead()
-                if (recorded != null) {
-                    sendMediaInternal(
-                        chatId = chatId,
-                        ffiKind = MediaKindFfi.VOICE_NOTE,
-                        uiKind = MediaKindUi.VOICE_NOTE,
-                        data = recorded.bytes,
-                        displayText = "Voice note",
-                        durationMs = recorded.durationMs,
-                    )
-                }
-            }
-        }
-    }
-
-    fun cancelVoiceRecording() {
-        recordingTickerJob?.cancel()
-        voiceNotes.cancelRecording()
-        _uiState.update {
-            it.copy(isRecordingVoice = false, recordingElapsedMs = 0L, recordingWaveform = emptyList())
-        }
-    }
-
-    fun togglePlayVoiceNote(messageIdHex: String, bytes: ByteArray) {
-        voiceNotes.togglePlay(messageIdHex, bytes) {
-            _uiState.update { it.copy(voicePlayback = VoicePlaybackSnapshot()) }
-            playbackTickerJob?.cancel()
-        }
-        _uiState.update { it.copy(voicePlayback = voiceNotes.currentPlaybackSnapshot()) }
-
-        playbackTickerJob?.cancel()
-        playbackTickerJob = viewModelScope.launch(Dispatchers.Main) {
-            while (isActive) {
-                val snap = voiceNotes.currentPlaybackSnapshot()
-                _uiState.update { it.copy(voicePlayback = snap) }
-                if (snap.playingMessageId == null || !snap.isPlaying) {
-                    delay(200)
-                    if (voiceNotes.currentPlaybackSnapshot().playingMessageId == null) break
-                } else {
-                    delay(80)
-                }
-            }
-        }
-    }
-
     private fun sendMediaInternal(
         chatId: String,
         ffiKind: MediaKindFfi,
@@ -753,35 +625,19 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateProfilePhoto(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val jpeg = ImageCompressor.compressUriToJpeg(getApplication(), uri, maxDim = 320, maxBytes = 60_000)
-            if (jpeg != null) {
-                runCatching { avatarFile.writeBytes(jpeg) }
-                _uiState.update { it.copy(profilePhotoBytes = jpeg, statusText = "Profile photo updated") }
-                syncProfileToAllPeers()
-            }
-        }
-    }
-
     fun resetIdentity() {
         stopAll()
         engine = null
         sentProfileRevisions.clear()
         runCatching { keystore.clearIdentity() }
         runCatching { historyStore.clearAll() }
-        runCatching { avatarFile.delete() }
         profilePrefs.edit().clear().apply()
         _uiState.update { MeshUiState(hasIdentity = false) }
     }
 
     private fun stopAll() {
         txLoopJob?.cancel()
-        recordingTickerJob?.cancel()
-        playbackTickerJob?.cancel()
         btMesh.stop()
-        voiceNotes.stopPlayback()
-        voiceNotes.cancelRecording()
     }
 
     private fun handleEvents(eng: MeshEngine, events: List<MeshEventFfi>, nowMs: ULong) {
@@ -796,32 +652,22 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nameById = peerList.associate { it.deviceIdHex to it.displayName }
 
-        // Pre-process incoming media & profile sync payloads before UI state update
-        val durationsByMsgId = HashMap<String, Long>()
+        // Process profile sync payloads before applying text messages. Legacy image and
+        // voice-note packet kinds remain protocol-compatible but are ignored by this client.
         val incomingProfiles = HashMap<String, PeerProfileUiModel>()
         for (ev in events) {
             if (ev is MeshEventFfi.DirectMessageReceived) {
                 when (ev.kind) {
-                    MediaKindFfi.IMAGE -> historyStore.saveMedia(ev.messageIdHex, ev.data)
-                    MediaKindFfi.VOICE_NOTE -> {
-                        historyStore.saveMedia(ev.messageIdHex, ev.data)
-                        durationsByMsgId[ev.messageIdHex] = voiceNotes.measureDurationMs(ev.data) ?: 0L
-                    }
+                    MediaKindFfi.IMAGE, MediaKindFfi.VOICE_NOTE -> Unit
                     MediaKindFfi.PROFILE -> {
                         runCatching {
                             val obj = org.json.JSONObject(String(ev.data, Charsets.UTF_8))
                             val name = obj.optString("name", "").trim()
                             val bio = obj.optString("bio", "").trim()
-                            val b64 = obj.optString("avatar_b64", "")
-                            val avatarBytes = if (b64.isNotEmpty()) Base64.decode(b64, Base64.DEFAULT) else null
-                            if (avatarBytes != null && avatarBytes.isNotEmpty()) {
-                                historyStore.savePeerAvatar(ev.fromHex, avatarBytes)
-                            }
                             incomingProfiles[ev.fromHex] = PeerProfileUiModel(
                                 deviceIdHex = ev.fromHex,
                                 displayName = name.ifEmpty { nameById[ev.fromHex] ?: "Mesh User" },
                                 bio = bio,
-                                photoBytes = avatarBytes ?: _uiState.value.peerProfiles[ev.fromHex]?.photoBytes,
                                 updatedAtMs = System.currentTimeMillis(),
                             )
                         }
@@ -961,24 +807,18 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             continue
                         }
+                        if (ev.kind != MediaKindFfi.TEXT) continue
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         hiddenChats = hiddenChats - ev.fromHex
-                        val uiKind = ev.kind.toUi()
                         val sender = names[ev.fromHex] ?: "Mesh User"
-                        val bodyText = when (uiKind) {
-                            MediaKindUi.TEXT -> String(ev.data, Charsets.UTF_8)
-                            MediaKindUi.IMAGE -> "📷 Photo"
-                            MediaKindUi.VOICE_NOTE -> "🎤 Voice note"
-                        }
+                        val bodyText = String(ev.data, Charsets.UTF_8)
                         val isReadNow = cur.activeChatId == ev.fromHex && cur.isChatVisible
                         msgs = msgs + ChatMessageUiModel(
                             messageIdHex = ev.messageIdHex,
                             chatId = ev.fromHex,
                             senderName = sender,
-                            kind = uiKind,
+                            kind = MediaKindUi.TEXT,
                             text = bodyText,
-                            mediaBytes = if (uiKind == MediaKindUi.TEXT) null else ev.data,
-                            mediaDurationMs = durationsByMsgId[ev.messageIdHex] ?: 0L,
                             isOutgoing = false,
                             isGroup = false,
                             timestampMs = System.currentTimeMillis(),
@@ -1043,13 +883,6 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             schedulePersistHistory()
         }
-    }
-
-    private fun MediaKindFfi.toUi(): MediaKindUi = when (this) {
-        MediaKindFfi.TEXT -> MediaKindUi.TEXT
-        MediaKindFfi.IMAGE -> MediaKindUi.IMAGE
-        MediaKindFfi.VOICE_NOTE -> MediaKindUi.VOICE_NOTE
-        MediaKindFfi.PROFILE, MediaKindFfi.CONTROL -> MediaKindUi.TEXT
     }
 
     override fun onCleared() {

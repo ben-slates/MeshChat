@@ -55,8 +55,8 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         runCatching {
             enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#131E26")),
-                navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#0E171E")),
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#000000")),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.parseColor("#000000")),
             )
         }
         setContent {
@@ -119,13 +119,6 @@ private fun MeshChatRoot(
 
     var hasBtPermissions by remember { mutableStateOf(checkBtPerms()) }
     var isBluetoothOn by remember { mutableStateOf(checkBtEnabled()) }
-    var hasMicPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-
     val enableBtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -149,31 +142,6 @@ private fun MeshChatRoot(
             if (!isBluetoothOn) promptEnableBluetooth()
             else if (state.hasIdentity) vm.ensureBluetoothMeshStarted()
         }
-    }
-
-    val micPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasMicPermission = granted
-        val open = activeChat
-        if (granted && open != null) vm.toggleVoiceRecording(open.id)
-    }
-
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        val targetChatId = vm.consumePendingImageChat()
-        if (uri != null && targetChatId != null) {
-            vm.sendImageUri(targetChatId, uri) { err ->
-                Toast.makeText(activity, err, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    val profilePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) vm.updateProfilePhoto(uri)
     }
 
     fun triggerBiometricUnlock() {
@@ -282,7 +250,6 @@ private fun MeshChatRoot(
     BackHandler(enabled = subScreen != SettingsSubScreen.NONE) { subScreen = SettingsSubScreen.NONE }
     BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId != null) { contactInfoPeerId = null }
     BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId == null && activeChat != null) {
-        vm.cancelVoiceRecording()
         activeChat = null
     }
     BackHandler(enabled = subScreen == SettingsSubScreen.NONE && contactInfoPeerId == null && activeChat == null && selectedTab != 0) {
@@ -293,10 +260,6 @@ private fun MeshChatRoot(
         SettingsSubScreen.EDIT_PROFILE -> {
             EditProfileScreen(
                 state = state,
-                onPickPhoto = {
-                    suppressNextRelock = true
-                    profilePhotoPicker.launch("image/*")
-                },
                 onSave = vm::updateProfile,
                 onBack = { subScreen = SettingsSubScreen.NONE },
             )
@@ -348,20 +311,6 @@ private fun MeshChatRoot(
             state = state,
             onSendText = { text, replyTo -> vm.sendText(openChat.id, text, replyTo) },
             onReactToMessage = { messageId, emoji -> vm.reactToMessage(openChat.id, messageId, emoji) },
-            onPickImage = {
-                suppressNextRelock = true
-                vm.setPendingImageChat(openChat.id)
-                imagePicker.launch("image/*")
-            },
-            onToggleVoiceRecord = {
-                if (hasMicPermission) vm.toggleVoiceRecording(openChat.id)
-                else {
-                    suppressNextRelock = true
-                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-            onCancelVoiceRecord = vm::cancelVoiceRecording,
-            onPlayVoiceNote = vm::togglePlayVoiceNote,
             onEditMessage = { msgId, newText -> vm.editMessage(openChat.id, msgId, newText) },
             onDeleteForMe = vm::deleteMessageForMe,
             onDeleteForEveryone = { msgId -> vm.deleteMessageForEveryone(openChat.id, msgId) },
@@ -372,7 +321,6 @@ private fun MeshChatRoot(
             },
             onOpenContactInfo = { contactInfoPeerId = openChat.id },
             onBack = {
-                vm.cancelVoiceRecording()
                 activeChat = null
             },
         )

@@ -1,6 +1,6 @@
 # MeshChat
 
-Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop messaging for **Android**, powered by a shared Rust networking and cryptography core. Communicate via text, photos, and voice notes across nearby and multi-hop relay phones with zero Wi-Fi, cellular data, internet, or central servers.
+Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop **text messaging** for **Android**, powered by a shared Rust networking and cryptography core. Communicate across nearby and multi-hop relay phones with zero Wi-Fi, cellular data, internet, or central servers.
 
 > **Platform Support:** Android only (API 26+ / Android 8.0+).
 
@@ -8,7 +8,7 @@ Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop messaging for
 
 ## Download
 
-Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features, QR download, and the launch video.
+Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features and QR download.
 
 ---
 
@@ -16,9 +16,9 @@ Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release
 
 - **Zero-Internet Bluetooth Mesh:** `AndroidManifest.xml` requests no `INTERNET` or Wi-Fi permissions. Discovery and packet delivery run purely over dual-role BLE GATT (Central + Peripheral) with 517-byte MTU negotiation and framed chunking.
 - **Multi-Hop Relaying (`TTL = 7`):** Intermediate MeshChat phones automatically verify packet signatures, decrement `TTL`, drop duplicates via a bounded LRU `DedupCache`, and relay opaque ciphertext to neighboring phones.
-- **End-to-End Encrypted Media:** Send UTF-8 text, compressed JPEG photos (`<= 80 KB`), and AAC/M4A voice notes (up to `512 KiB` per `MeshPacket v2`) encrypted with `ChaCha20-Poly1305` using directional `X25519` + `HKDF-SHA256` keys and `Ed25519` signatures. Relay phones cannot decrypt direct chats.
+- **End-to-End Encrypted Text:** Send UTF-8 messages, replies, reactions, edits, and deletes encrypted with `ChaCha20-Poly1305` using directional `X25519` + `HKDF-SHA256` keys and `Ed25519` signatures. Relay phones cannot decrypt direct chats. The Android client intentionally has no photo, profile-image, or voice-note features and requests no microphone permission.
 - **On-Device Security:** Private keys are zeroized on drop in Rust (`zeroize`) and encrypted at rest using hardware-backed Android Keystore (`AES-256-GCM`). Includes optional **Fingerprint / Biometric App Lock** (`androidx.biometric`).
-- **WhatsApp-Style Dark UI (Jetpack Compose):** Dark theme (`#0B141A` / `#131E26` / `#00A884`), chat search, inline photo & voice-note playback, delivery double-ticks (`✓✓`), editable Display Name / Bio / Profile Photo, scannable Profile QR code (`com.google.zxing:core`), high-priority message notifications, in-app Privacy Policy viewer, and an auto-starting persistent Foreground Service (`connectedDevice`).
+- **Black ASCII-Inspired UI (Jetpack Compose):** True-black surfaces, monospaced type, phosphor-green accents, chat search, multi-select, swipe-right replies, message reactions, delivery double-ticks (`✓✓`), editable Display Name / Bio, scannable Profile QR code (`com.google.zxing:core`), high-priority message notifications, in-app Privacy Policy viewer, and an auto-starting persistent Foreground Service (`connectedDevice`).
 
 ---
 
@@ -119,7 +119,7 @@ MeshChat/
 │       ├── java/com/meshchat/
 │       │   ├── MainActivity.kt        # Edge-to-edge Activity, BT auto-prompt, Biometric lock, BackHandler
 │       │   ├── bluetooth/BluetoothMeshEngine.kt
-│       │   ├── media/{MediaHelpers.kt, ProfileQrAndNotifier.kt}
+│       │   ├── media/ProfileQrAndNotifier.kt
 │       │   ├── security/{KeystoreIdentityStore.kt, BiometricLockHelper.kt}
 │       │   ├── service/MeshForegroundService.kt
 │       │   └── ui/{state/MeshViewModel.kt, screens/, theme/Theme.kt}

@@ -5,6 +5,8 @@
 > **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
 > **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
 
+> **Current Android client scope:** Text-only chat. Photo/profile-image and voice-note capture, playback, and sending have been removed; the Android client ignores legacy image/audio message kinds and requests no microphone permission. The Rust wire protocol still documents legacy media discriminators for backward compatibility, not as current app features.
+
 ---
 
 ## Table of Contents
@@ -17,7 +19,7 @@
 6. [Rust Core (`meshchat-core`) — Complete API Reference](#6-rust-core-meshchat-core--complete-api-reference)
 7. [UniFFI Cross-Language Bridge (`meshchat-ffi`)](#7-uniffi-cross-language-bridge-meshchat-ffi)
 8. [Android BLE GATT Dual-Role Mesh Transport](#8-android-ble-gatt-dual-role-mesh-transport)
-9. [Media, QR Profile Sharing & Notification Pipelines](#9-media-qr-profile-sharing--notification-pipelines)
+9. [Text Messaging, QR Profile Sharing & Notifications](#9-text-messaging-qr-profile-sharing--notifications)
 10. [Android Lifecycle, Threading & State Architecture](#10-android-lifecycle-threading--state-architecture)
 11. [WhatsApp-Style UI Design System & Navigation](#11-whatsapp-style-ui-design-system--navigation)
 12. [Automated Test & Verification Matrix](#12-automated-test--verification-matrix)
@@ -30,7 +32,7 @@
 
 ## 1. Executive System Architecture & Mesh Topology
 
-MeshChat is structured as a strict 4-layer stack where **all cryptography, binary serialization, replay protection, deduplication, and multi-hop routing live in a single memory-safe Rust core**, while Android handles BLE GATT radio I/O, hardware Keystore protection, media codecs, foreground lifecycle, and Jetpack Compose rendering.
+MeshChat is structured as a strict 4-layer stack where **all cryptography, binary serialization, replay protection, deduplication, and multi-hop routing live in a single memory-safe Rust core**, while Android handles BLE GATT radio I/O, hardware Keystore protection, foreground lifecycle, and Jetpack Compose rendering.
 
 ### 1.1 Layered Architecture Graph
 
@@ -47,8 +49,7 @@ flowchart TD
         B2["BluetoothMeshEngine (BLE GATT Server + Client, 517B MTU)"]
         B3["MeshForegroundService (Persistent ConnectedDevice Notification)"]
         B4["KeystoreIdentityStore (Hardware AES-256-GCM)"]
-        B5["ImageCompressor & VoiceNoteManager"]
-        B6["QrCodeGenerator & MessageNotifier"]
+        B5["QrCodeGenerator & MessageNotifier"]
     end
 
     subgraph FFI["Layer 3: UniFFI 0.28 Bridge (ffi/ — meshchat-ffi)"]
@@ -86,7 +87,7 @@ flowchart TD
 
 ### 1.2 Three-Phone Multi-Hop Relay Topology (End-to-End Encrypted)
 
-When **Alice** and **Charlie** are outside direct Bluetooth range of each other, **Bob** acts as a zero-knowledge Bluetooth relay. Bob verifies Alice's Ed25519 signature, decrements `TTL`, deduplicates loops, and forwards the opaque ciphertext — **Bob cannot read, view, or decrypt Alice ↔ Charlie's text, photos, or voice notes**.
+When **Alice** and **Charlie** are outside direct Bluetooth range of each other, **Bob** acts as a zero-knowledge Bluetooth relay. Bob verifies Alice's Ed25519 signature, decrements `TTL`, deduplicates loops, and forwards the opaque ciphertext — **Bob cannot read or decrypt Alice ↔ Charlie's text**.
 
 ```mermaid
 flowchart LR
@@ -140,9 +141,8 @@ flowchart LR
 | `android/app/src/main/java/com/meshchat/bluetooth/BluetoothMeshEngine.kt` | Kotlin | Dual-role BLE GATT Server + Client, 517 MTU, chunk framing & reassembly |
 | `android/app/src/main/java/com/meshchat/service/MeshForegroundService.kt` | Kotlin | Persistent `connectedDevice` Foreground Service keeping relay active |
 | `android/app/src/main/java/com/meshchat/security/KeystoreIdentityStore.kt` | Kotlin | Hardware-backed Android Keystore `AES-256-GCM` secret bundle wrapper |
-| `android/app/src/main/java/com/meshchat/media/MediaHelpers.kt` | Kotlin | `ImageCompressor` (JPEG ≤ 80 KB) & `VoiceNoteManager` (AAC/M4A) |
 | `android/app/src/main/java/com/meshchat/media/ProfileQrAndNotifier.kt` | Kotlin | `QrCodeGenerator` (ZXing) & `MessageNotifier` (`IMPORTANCE_HIGH`) |
-| `android/app/src/main/java/com/meshchat/ui/state/MeshViewModel.kt` | Kotlin | MVVM state holder, 40ms TX pump, 8s sync, profile & media handlers |
+| `android/app/src/main/java/com/meshchat/ui/state/MeshViewModel.kt` | Kotlin | MVVM state holder, text chat, 40ms TX pump, 8s sync, and text-profile sync |
 | `android/app/src/main/java/com/meshchat/ui/screens/SimpleMeshScreens.kt` | Kotlin | WhatsApp-style Chats, Nearby, ChatThread, Settings + QR modal |
 | `android/app/src/main/java/com/meshchat/ui/theme/Theme.kt` | Kotlin | WhatsApp dark mode Material 3 color palette |
 | `android/app/src/main/java/uniffi/meshchat_ffi/meshchat_ffi.kt` | Kotlin | Auto-generated UniFFI JNA bindings |
@@ -150,12 +150,10 @@ flowchart LR
 | `android/app/src/main/res/{drawable,mipmap-anydpi-v26}/*` | XML | Adaptive vector launcher icon (`ic_launcher`, `ic_launcher_round`) |
 | `site/package.json` / `site/package-lock.json` | JSON | Static landing-page build dependencies and reproducible npm lockfile |
 | `site/vite.config.js` | JavaScript | Vite + React + Tailwind build with `/MeshChat/` Pages base path |
-| `site/src/App.jsx` | JSX | Responsive landing page, latest-release lookup, APK links, QR, and launch video |
+| `site/src/App.jsx` | JSX | Responsive black terminal-style landing page, latest-release lookup, APK links, and QR |
 | `site/src/components/MeshPhoneMockup.jsx` | JSX | Responsive animated Android chat mockup and interactive feature-step phone |
 | `site/src/components/QrDownloadModal.jsx` | JSX | Download QR code and modal |
 | `site/src/index.css` | CSS | Dark theme, glass cards, hero glow, and typography |
-| `site/public/meshchat-launch.mp4` | MP4 | 20-second, 1920×1080 launch video served as a static asset |
-| `site/public/meshchat-poster.jpg` | JPEG | Launch-video poster image |
 | `.github/workflows/deploy-pages.yml` | YAML | Builds `site/` and deploys `site/dist/` to GitHub Pages |
 
 ### 2.2 Core Dependencies
@@ -176,7 +174,7 @@ flowchart LR
 
 ## 3. Binary Wire Protocol Specification (`MeshPacket v2`)
 
-Defined in `core/src/packet/mod.rs`. All multi-byte integers are **big-endian (network byte order)**. Maximum payload size is **`524,288` bytes (512 KiB)** so encrypted photos and voice notes transmit in a single authenticated packet.
+Defined in `core/src/packet/mod.rs`. All multi-byte integers are **big-endian (network byte order)**. Maximum payload size is **`524,288` bytes (512 KiB)**; this protocol capacity is retained for backward compatibility and does not imply current Android media support.
 
 ### 3.1 Byte-Exact Wire Layout
 
@@ -234,7 +232,7 @@ flowchart LR
 
 ### 3.3 Inner Encrypted Media Envelope (`ffi/src/lib.rs`)
 
-Inside the decrypted plaintext of `DirectMessage` packets, `meshchat-ffi` prepends a 1-byte media discriminator so relay nodes cannot distinguish text, photos, or voice notes:
+Inside the decrypted plaintext of `DirectMessage` packets, `meshchat-ffi` prepends a 1-byte media discriminator. The legacy image and voice-note discriminator values remain in the Rust/FFI wire protocol for backward compatibility; the current Android client only sends text and ignores those legacy message kinds.
 
 | Byte 0 (`tag`) | Enum Variant | Payload Format (`bytes[1..]`) |
 |---|---|---|
@@ -519,14 +517,13 @@ stateDiagram-v2
 
 ---
 
-## 9. Media, QR Profile Sharing & Notification Pipelines
+## 9. Text Messaging, QR Profile Sharing & Notifications
 
 | Component | File | Exact Specification |
 |---|---|---|
-| **Image Compression** | `MediaHelpers.kt` (`ImageCompressor`) | Reads Android Photo Picker `Uri`, scales max dimension to `720 px`, iteratively compresses JPEG from quality `78` down by `-12` until `<= 80 KB`. |
-| **Voice Note Recording** | `MediaHelpers.kt` (`VoiceNoteManager`) | `MediaRecorder` `MPEG_4` container, `AAC` encoder, `16,000 Hz` sample rate, `24,000 bps` bitrate (~3 KB/sec). Max 450 KB. Played via `MediaPlayer` from temp cache file (deleted on completion). |
+| **Text Messaging** | `MeshViewModel.kt` | UTF-8 text, encrypted replies, reactions, edits, deletions, and read receipts. Current Android client exposes no media picker, recorder, or media player. |
 | **QR Profile Sharing** | `ProfileQrAndNotifier.kt` (`QrCodeGenerator`) | Encodes `meshchat://profile?id=<id>&name=<name>&bio=<bio>&pub=<ed25519_pub>` into a 560×560 monochrome `Bitmap` via ZXing `QRCodeWriter`. |
-| **Message Notifications** | `ProfileQrAndNotifier.kt` (`MessageNotifier`) | Channel `meshchat_incoming_messages` (`IMPORTANCE_HIGH`, vibration ON). Displays sender name + preview (`📷 Photo`, `🎤 Voice note`, or text); tap opens `MainActivity`. |
+| **Message Notifications** | `ProfileQrAndNotifier.kt` (`MessageNotifier`) | Channel `meshchat_incoming_messages` (`IMPORTANCE_HIGH`, vibration ON). Displays sender name and text preview; tap opens `MainActivity`. |
 
 ---
 
@@ -680,7 +677,7 @@ cp app/build/outputs/apk/debug/app-debug.apk ~/Desktop/MeshChat.apk
 
 ## 15. Static Landing Page & GitHub Pages Deployment
 
-The public product site is hosted at <https://ben-slates.github.io/MeshChat/>. It is a **static site**: GitHub Pages serves the generated HTML, CSS, JavaScript, images, and MP4 directly; there is no application server or site-specific backend. The source uses React, Vite, Tailwind CSS, Framer Motion, Lucide, and `qrcode`, then compiles into static assets in `site/dist/`.
+The public product site is hosted at <https://ben-slates.github.io/MeshChat/>. It is a **static site**: GitHub Pages serves generated HTML, CSS, JavaScript, and QR/brand graphics directly; there is no application server or site-specific backend. The source uses React, Vite, Tailwind CSS, Framer Motion, Lucide, and `qrcode`, then compiles into static assets in `site/dist/`.
 
 ### 15.1 Local Development and Build
 
@@ -707,17 +704,14 @@ gh run view <run-id>
 gh api repos/ben-slates/MeshChat/pages
 ```
 
-### 15.3 Release Downloads and Video
+### 15.3 Release Downloads
 
 The landing page requests `https://api.github.com/repos/ben-slates/MeshChat/releases/latest` to show the current release tag, release page, APK size, and APK asset URL. Download buttons use the latest release APK asset when available, with `https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk` as the fallback. The QR code encodes the direct APK URL. These network requests belong to the website; they do not change the Android app's offline-only permission model.
-
-The video player uses `meshchat-launch.mp4` and `meshchat-poster.jpg` through Vite's `import.meta.env.BASE_URL`. The MP4 is H.264/AAC, 1920×1080, and approximately 20 seconds long. When replacing either file, keep its name stable or update `site/src/App.jsx`, then rebuild and verify the production output before pushing.
 
 ### 15.4 Troubleshooting
 
 - **Pages shows an old build:** inspect the latest `deploy-pages.yml` run; only `main` pushes touching `site/**` or the workflow trigger automatic deployment.
 - **Blank page or missing assets:** preserve `base: '/MeshChat/'` in Vite and use `import.meta.env.BASE_URL` for root-level public assets.
-- **Video does not load:** verify both files exist in `site/dist/`, the published video URL returns successfully, and the browser supports H.264/AAC MP4 playback. The video element has native controls and a fallback link.
 - **APK details are stale:** the page uses GitHub's public latest-release API; if that API is unavailable, the direct latest-download URL remains the fallback. Confirm the latest release contains an `.apk` asset.
 
 ---
@@ -734,10 +728,10 @@ This table records the Android implementation found in the repository source, no
 | Core messaging | Typing indicator and nearby/online status | Partial | Nearby discovery and peer last-seen/online-ish states exist; no typing-indicator protocol/UI was found. |
 | Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text replies (with quoted sender/text), text edit, delete-for-everyone, and six emoji reactions are sent through the encrypted control channel. Reply is currently text-only; group-message UI is not wired. |
 | Core messaging | Local message search | Partial | Chat-list filtering exists; no search within a conversation's message history found. |
-| Media and sharing | Images and voice notes over Bluetooth | Implemented | Compressed JPEG and recorded M4A voice notes are transported through BLE packet framing. |
+| Media and sharing | Images and voice notes over Bluetooth | Removed from Android client | The Android UI, picker, encoder, recorder, player, and microphone permission have been removed. Legacy Rust/FFI packet kinds remain for protocol compatibility and are ignored by the current Android client. |
 | Media and sharing | Generic files, transfer progress, resume after disconnect | Not implemented | BLE chunks currently provide packet transfer/reassembly; no file-picker transfer, persisted transfer state, progress/resume protocol found. |
-| Media and sharing | Image and voice compression | Partial | Image JPEG compression and voice-note M4A recording are present; no separate voice compression/transcoding pipeline was found. |
-| Media and sharing | Share contact card or saved GPS location pin | Partial | Profile QR sharing exists; no GPS/location-pin sharing flow found. |
+| Media and sharing | Image and voice compression | Removed from Android client | No user-facing photo or voice-note media pipeline remains. |
+| Media and sharing | Share contact card or saved GPS location pin | Partial | Text-only profile QR sharing exists; no GPS/location-pin sharing flow found. |
 | Discovery and connection | Nearby scan shows usernames/avatars instead of MAC | Implemented | Mesh identity/profile metadata is displayed in nearby/chat UI; Bluetooth addresses are transport internals. |
 | Discovery and connection | QR code pairing / identity verification | Partial | QR profile payload and QR generation are implemented; the scan-to-verify/pairing flow is not confirmed by the current UI audit. |
 | Discovery and connection | Auto-reconnect to known peers | Partial | BLE scan/connect retries and known peer identity exist; no explicit durable reconnect policy or end-to-end device test documented. |
@@ -750,7 +744,7 @@ This table records the Android implementation found in the repository source, no
 | Security and privacy | Replay/spoofing protection with counters/signatures | Implemented | Signed identities/packets, replay window, and packet deduplication exist in the Rust core. |
 | Security and privacy | Block and mute users locally | Partial | A block-shaped control is present in the chat UI; a persistent block/mute policy that filters inbound messages was not confirmed. |
 | Quality of life | Foreground service and local notifications | Implemented | Foreground mesh service and message notifications are implemented. |
-| Quality of life | Dark mode, themes, profile photo and status | Partial | Dark theme and profile photo/bio are present; multiple themes and a richer status system were not found. |
+| Quality of life | Dark mode, themes, profile photo and status | Partial | True-black ASCII-inspired theme and text bio are present; profile images, multiple themes, and a richer status system are not part of the current client. |
 | Quality of life | Battery optimization settings | Not implemented | No user-facing battery-optimization guidance/intent found. |
 | Quality of life | Local backup/export or Bluetooth phone transfer | Not implemented | Identity export is internal to Keystore persistence; no user-driven backup/export/import flow found. |
 | Extras | Classroom/event announcement channel | Partial | Broadcast/group primitives exist in Rust; no complete Android announcement-channel UI was found. |

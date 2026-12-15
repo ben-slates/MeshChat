@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Negotiates 517-byte MTU and uses callback-synchronized flow-controlled chunking
  * (waiting for `onCharacteristicWrite` / `onNotificationSent`) so multi-chunk packets
- * like compressed photos and voice notes transfer reliably without controller buffer drops.
+ * large encrypted packets transfer reliably without controller buffer drops.
  */
 class BluetoothMeshEngine(private val context: Context) {
 
@@ -178,7 +178,7 @@ class BluetoothMeshEngine(private val context: Context) {
 
     /**
      * Broadcast a serialized MeshPacket to all connected BLE GATT neighbors with
-     * callback-synchronized flow control so multi-chunk photos/voice notes never drop frames.
+     * callback-synchronized flow control so multi-chunk packets never drop frames.
      */
     @SuppressLint("MissingPermission")
     fun broadcastPacket(bytes: ByteArray) {

@@ -6,38 +6,39 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Refined flagship dark theme inspired by modern WhatsApp / Signal dark mode.
+ * High-contrast black terminal theme with a restrained phosphor-green accent.
  */
 object MeshColors {
-    val Background = Color(0xFF0B141A)
-    val TopBar = Color(0xFF131E26)
-    val BottomBar = Color(0xFF0E171E)
-    val SecondaryBackground = Color(0xFF111B21)
-    val CardSurface = Color(0xFF18252E)
-    val CardBorder = Color(0xFF23333E)
-    val OutgoingBubble = Color(0xFF005C4B)
-    val IncomingBubble = Color(0xFF1E2B34)
-    val PrimaryAccent = Color(0xFF00A884)
-    val AccentSoft = Color(0x2900A884)
-    val ReadTickBlue = Color(0xFF53BDEB)
-    val Success = Color(0xFF00C896)
-    val Warning = Color(0xFFFFB84D)
-    val Error = Color(0xFFEF5350)
-    val PrimaryText = Color(0xFFEDF2F4)
-    val SecondaryText = Color(0xFF8A9BA8)
-    val Divider = Color(0xFF1E2C35)
+    val Background = Color(0xFF000000)
+    val TopBar = Color(0xFF050505)
+    val BottomBar = Color(0xFF050505)
+    val SecondaryBackground = Color(0xFF080808)
+    val CardSurface = Color(0xFF0D0D0D)
+    val CardBorder = Color(0xFF262626)
+    val OutgoingBubble = Color(0xFF092010)
+    val IncomingBubble = Color(0xFF101010)
+    val PrimaryAccent = Color(0xFF39FF14)
+    val AccentSoft = Color(0x2939FF14)
+    val ReadTickBlue = Color(0xFF8BFF7A)
+    val Success = Color(0xFF39FF14)
+    val Warning = Color(0xFFFFC857)
+    val Error = Color(0xFFFF5B5B)
+    val PrimaryText = Color(0xFFF5F5F5)
+    val SecondaryText = Color(0xFFA0A0A0)
+    val Divider = Color(0xFF202020)
 }
 
 private val MeshTypography = Typography(
-    headlineSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.2).sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 21.sp),
-    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.3.sp),
+    headlineSmall = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 22.sp),
+    titleMedium = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyLarge = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 21.sp),
+    bodyMedium = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 20.sp),
+    labelSmall = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, fontSize = 10.sp),
 )
 
 private val FlagshipDarkScheme = darkColorScheme(

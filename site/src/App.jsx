@@ -13,7 +13,6 @@ import {
   KeyRound,
   Lock,
   MessageSquare,
-  Mic,
   Mountain,
   QrCode,
   Radio,
@@ -65,7 +64,7 @@ const STEPS = [
   {
     num: '03',
     title: 'Chat Across Up to 7 Hops',
-    desc: 'Send text, compressed photos, and voice notes. Intermediate phones relay opaque encrypted bytes while only the recipient decrypts—returning blue read ticks and storing history locally.',
+    desc: 'Send end-to-end encrypted text. Intermediate phones relay opaque packets while only the recipient reads messages, with delivery receipts and encrypted local history.',
   },
 ]
 
@@ -87,9 +86,9 @@ const SCENARIO_CARDS = [
   {
     badge: 'Field Communication',
     icon: Mountain,
-    title: 'Off-Grid Trails & Expeditions',
-    body: 'Send compressed JPEG trail photos (<= 32 KB) and AAC voice notes over flow-controlled 517-byte MTU BLE frames with store-and-forward queuing.',
-    meta: 'Callback-synchronized GATT flow control',
+    title: 'Text on Off-Grid Trails',
+    body: 'Keep sending short encrypted text messages over flow-controlled Bluetooth links, even when cellular coverage and Wi-Fi are unavailable.',
+    meta: 'Store-and-forward mesh delivery',
   },
   {
     badge: 'WhatsApp-Familiar UX',
@@ -102,7 +101,7 @@ const SCENARIO_CARDS = [
     badge: 'On-Device Protection',
     icon: Fingerprint,
     title: 'Keystore & Biometric Lock',
-    body: 'Private keys, chat messages, photos, and synced peer DPs are encrypted at rest with AES-256-GCM. Enabling Fingerprint Lock re-locks immediately when minimized.',
+    body: 'Private keys, text chats, and synced peer profile data are encrypted at rest with AES-256-GCM. Enabling Fingerprint Lock re-locks immediately when minimized.',
     meta: 'Zero cloud databases or trackers',
   },
   {
@@ -117,7 +116,7 @@ const SCENARIO_CARDS = [
 const FAQS = [
   {
     q: 'Does MeshChat require Wi-Fi, mobile data, or a server?',
-    a: 'No. AndroidManifest.xml requests zero INTERNET or Wi-Fi permissions. All peer discovery, key exchange, text, photos, voice notes, and profile DPs travel purely over Bluetooth Low Energy (BLE GATT).',
+    a: 'No. AndroidManifest.xml requests zero INTERNET or Wi-Fi permissions. Peer discovery, key exchange, text, and profile data travel purely over Bluetooth Low Energy (BLE GATT).',
   },
   {
     q: 'Can intermediate relay phones read messages they forward?',
@@ -170,9 +169,9 @@ export default function App() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-white overflow-x-hidden">
+    <div className="min-h-screen bg-black text-white overflow-x-hidden">
       {/* A. Sticky Glass Navigation Bar */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#09090B]/75 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
           <a href="#" className="flex items-center gap-2.5">
             <MeshLogo className="h-8 w-8 rounded-xl shadow-md" />
@@ -225,7 +224,7 @@ export default function App() {
             </h1>
 
             <p className="mt-5 max-w-xl text-base leading-relaxed text-[#A1A1AA] sm:text-lg">
-              End-to-end encrypted Bluetooth Low Energy multi-hop messaging for Android. Send chats, compressed photos, and voice notes across nearby phones with zero Wi-Fi, cellular data, or servers.
+              End-to-end encrypted Bluetooth Low Energy multi-hop text messaging for Android. Chat across nearby phones with zero Wi-Fi, cellular data, or servers.
             </p>
 
             {/* Download Badges & Triggers */}
@@ -264,7 +263,7 @@ export default function App() {
                 ].map((badge) => (
                   <span
                     key={badge.label}
-                    className={`flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#09090B] ${badge.bg} text-[9px] font-bold text-white`}
+                    className={`flex h-7 w-7 items-center justify-center rounded-full border-2 border-black ${badge.bg} text-[9px] font-bold text-white`}
                   >
                     {badge.label}
                   </span>
@@ -351,13 +350,13 @@ export default function App() {
             <div className="glass-card glass-card-hover rounded-3xl p-7 flex flex-col justify-between">
               <div>
                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">
-                  <Mic className="h-5 w-5" />
+                  <MessageSquare className="h-5 w-5" />
                 </div>
                 <h3 className="font-display mt-5 text-xl font-bold text-white">
-                  Voice Notes, Photos & Read Receipts
+                  Text, Replies & Read Receipts
                 </h3>
                 <p className="mt-2 text-sm text-[#A1A1AA]">
-                  Live mic amplitude recorder bar, segmented playback waveforms, compressed JPEG photos with full-screen lightbox, and E2E encrypted Edit & Delete for everyone.
+                  Send encrypted text, reply in context, react with emoji, and edit or delete messages in a focused, text-first chat.
                 </p>
               </div>
               <div className="mt-6 flex items-center gap-3 text-xs text-slate-300">
@@ -378,7 +377,7 @@ export default function App() {
                     Encrypted Contact Profiles & Persistent History
                   </h3>
                   <p className="mt-2 text-sm text-[#A1A1AA]">
-                    Peers automatically sync their display name, bio, and compressed profile DP over encrypted channels. Chats, media, unread badges, and peer profiles persist encrypted at rest across reboots, kept alive in background via an Android <code className="text-indigo-300">connectedDevice</code> Foreground Service.
+                    Peers automatically sync their display name, bio, and profile details over encrypted channels. Text chats, unread badges, and peer profiles persist encrypted at rest across reboots, kept alive in background via an Android <code className="text-indigo-300">connectedDevice</code> Foreground Service.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3 shrink-0">
@@ -570,7 +569,7 @@ export default function App() {
       </section>
 
       {/* Minimal 4-Column Footer */}
-      <footer className="border-t border-white/10 bg-[#09090B] py-12 text-sm text-[#A1A1AA]">
+      <footer className="border-t border-white/10 bg-black py-12 text-sm text-[#A1A1AA]">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-8 px-4 sm:px-6 md:grid-cols-4">
           <div className="col-span-2 md:col-span-1">
             <div className="flex items-center gap-2.5">

@@ -26,7 +26,7 @@ data class LoadedChatHistory(
 
 /**
  * Hardware-backed Android Keystore (AES-256-GCM) encrypted local persistence for chat messages,
- * photos, voice notes, delivery ticks, unread counts, and synced peer profiles (DP + bio + name).
+ * text messages, delivery ticks, unread counts, and synced peer profiles (bio + name).
  */
 class ChatHistoryStore(context: Context) {
 
@@ -125,7 +125,6 @@ class ChatHistoryStore(context: Context) {
                         put("id", id)
                         put("name", prof.displayName)
                         put("bio", prof.bio)
-                        put("hasAvatar", prof.photoBytes != null && prof.photoBytes.isNotEmpty())
                         put("ts", prof.updatedAtMs)
                     }
                 )
@@ -241,13 +240,10 @@ class ChatHistoryStore(context: Context) {
                 val o = profArr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
                 if (id.isEmpty()) continue
-                val hasAvatar = o.optBoolean("hasAvatar", false)
-                val avatarBytes = if (hasAvatar) loadPeerAvatar(id) else null
                 profiles[id] = PeerProfileUiModel(
                     deviceIdHex = id,
                     displayName = o.optString("name", peers[id] ?: "Mesh User"),
                     bio = o.optString("bio", ""),
-                    photoBytes = avatarBytes,
                     updatedAtMs = o.optLong("ts", 0L),
                 )
             }

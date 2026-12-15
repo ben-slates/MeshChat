@@ -1,31 +1,13 @@
-import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Check,
   CheckCheck,
   Fingerprint,
   Lock,
-  Mic,
-  Pause,
-  Play,
   Send,
-  Camera,
 } from 'lucide-react'
 
-const WAVE_BARS = [0.35, 0.72, 0.48, 0.92, 0.6, 0.42, 0.88, 0.96, 0.55, 0.78, 0.45, 0.85, 0.62, 0.38, 0.76, 0.52]
-
 export function HeroPhoneMockup() {
-  const [playingVoice, setPlayingVoice] = useState(false)
-  const [voiceStep, setVoiceStep] = useState(5)
-
-  useEffect(() => {
-    if (!playingVoice) return
-    const id = setInterval(() => {
-      setVoiceStep((prev) => (prev >= WAVE_BARS.length ? 0 : prev + 1))
-    }, 180)
-    return () => clearInterval(id)
-  }, [playingVoice])
-
   return (
     <div className="relative mx-auto w-full max-w-[330px]">
       {/* Frameless Dark Smartphone */}
@@ -80,40 +62,16 @@ export function HeroPhoneMockup() {
             </div>
           </div>
 
-          {/* Interactive Voice Note Bubble */}
-          <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-[#1E2B34] px-2.5 py-2">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPlayingVoice((v) => !v)}
-                aria-label="Toggle sample voice note"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white hover:brightness-110 transition"
-              >
-                {playingVoice ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
-              </button>
-              <div className="flex-1">
-                <div className="flex h-5 items-center gap-[2px]">
-                  {WAVE_BARS.map((h, i) => (
-                    <div
-                      key={i}
-                      style={{ height: `${Math.round(4 + h * 14)}px` }}
-                      className={`flex-1 rounded-full transition-colors ${
-                        i <= voiceStep ? 'bg-[#53BDEB]' : 'bg-white/30'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <p className="mt-0.5 text-[9px] text-[#8A9BA8]">
-                  {playingVoice ? `0:0${Math.min(7, Math.floor(voiceStep / 2))} / 0:08` : '0:08 • Tap to preview'}
-                </p>
-              </div>
-            </div>
+          {/* Incoming text */}
+          <div className="max-w-[82%] rounded-2xl rounded-tl-sm bg-[#101010] px-3 py-2 text-[11px] text-[#EDF2F4]">
+            <p>Copy that. Your encrypted message made it through.</p>
+            <p className="mt-1 text-right text-[9px] text-[#8A9BA8]">Relayed (1h) • 21:16</p>
           </div>
 
-          {/* Outgoing delivered gray double-tick */}
+          {/* Outgoing delivered text */}
           <div className="ml-auto max-w-[78%] rounded-2xl rounded-tr-sm bg-[#005C4B] px-3 py-1.5 text-[11px] text-[#EDF2F4]">
             <div className="flex items-center justify-between gap-3">
-              <span>Photo (24 KB JPEG)</span>
+              <span>Route confirmed. Thanks!</span>
               <div className="flex items-center gap-1 text-[9px] text-white/70">
                 <span>21:16</span>
                 <CheckCheck className="h-3 w-3 text-[#8A9BA8]" />
@@ -125,11 +83,10 @@ export function HeroPhoneMockup() {
         {/* Bottom Composer Pill */}
         <div className="flex items-center gap-1.5 rounded-b-2xl bg-[#0E171E] px-2.5 py-2 border-t border-white/5">
           <div className="flex flex-1 items-center justify-between rounded-full bg-[#18252E] px-3 py-1.5 text-[11px] text-[#8A9BA8]">
-            <span>Encrypted message...</span>
-            <Camera className="h-3.5 w-3.5 text-[#8A9BA8]" />
+            <span>Type a message...</span>
           </div>
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#00A884] text-white">
-            <Mic className="h-3.5 w-3.5" />
+            <Send className="h-3.5 w-3.5" />
           </div>
         </div>
       </motion.div>
@@ -254,7 +211,7 @@ export function StepPhonePreview({ activeStep }) {
                 </div>
               </div>
               <div className="max-w-[85%] rounded-xl bg-[#1E2B34] px-3 py-2 text-[11px] text-white">
-                <p>Voice note + photo received intact.</p>
+                <p>Text message delivered across two hops.</p>
                 <p className="mt-0.5 text-[9px] text-[#8A9BA8]">Relayed (2h)</p>
               </div>
             </div>

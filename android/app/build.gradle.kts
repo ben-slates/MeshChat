@@ -21,7 +21,7 @@ android {
         applicationId = "com.meshchat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "1.0.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

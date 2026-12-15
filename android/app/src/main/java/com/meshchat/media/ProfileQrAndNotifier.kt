@@ -48,7 +48,7 @@ class MessageNotifier(private val context: Context) {
                 "Messages",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Incoming encrypted MeshChat messages, photos, and voice notes."
+                description = "Incoming encrypted MeshChat text messages."
                 enableVibration(true)
             }
             manager.createNotificationChannel(channel)
