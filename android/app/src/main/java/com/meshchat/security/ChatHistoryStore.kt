@@ -7,6 +7,7 @@ import com.meshchat.ui.state.ChatMessageUiModel
 import com.meshchat.ui.state.MediaKindUi
 import com.meshchat.ui.state.MessageDeliveryState
 import com.meshchat.ui.state.PeerProfileUiModel
+import com.meshchat.ui.state.GroupRoomUiModel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,6 +21,8 @@ data class LoadedChatHistory(
     val messages: List<ChatMessageUiModel>,
     val unreadCounts: Map<String, Int>,
     val knownPeerNames: Map<String, String>,
+    val contactAliases: Map<String, String>,
+    val groups: Map<String, GroupRoomUiModel>,
     val peerProfiles: Map<String, PeerProfileUiModel>,
     val hiddenChatIds: Set<String>,
 )
@@ -68,6 +71,8 @@ class ChatHistoryStore(context: Context) {
         messages: List<ChatMessageUiModel>,
         unreadCounts: Map<String, Int>,
         knownPeerNames: Map<String, String>,
+        contactAliases: Map<String, String>,
+        groups: Map<String, GroupRoomUiModel>,
         peerProfiles: Map<String, PeerProfileUiModel>,
         hiddenChatIds: Set<String>,
     ) {
@@ -118,6 +123,22 @@ class ChatHistoryStore(context: Context) {
                 if (v.isNotBlank()) peersObj.put(k, v)
             }
 
+            val aliasesObj = JSONObject()
+            for ((k, v) in contactAliases) {
+                if (v.isNotBlank()) aliasesObj.put(k, v)
+            }
+
+            val groupsArr = JSONArray()
+            groups.values.forEach { group ->
+                groupsArr.put(JSONObject().apply {
+                    put("id", group.groupIdHex)
+                    put("name", group.name)
+                    put("secret", group.secret)
+                    put("public", group.isPublic)
+                    put("members", JSONArray(group.members.toList()))
+                })
+            }
+
             val profilesArr = JSONArray()
             for ((id, prof) in peerProfiles) {
                 profilesArr.put(
@@ -139,6 +160,8 @@ class ChatHistoryStore(context: Context) {
                 put("messages", msgArr)
                 put("unread", unreadObj)
                 put("peers", peersObj)
+                put("aliases", aliasesObj)
+                put("groups", groupsArr)
                 put("profiles", profilesArr)
                 put("hiddenChats", hiddenChatsArr)
             }
@@ -162,7 +185,7 @@ class ChatHistoryStore(context: Context) {
 
     fun load(): LoadedChatHistory {
         if (!indexFile.exists()) {
-            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptySet())
+            return LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet())
         }
         return runCatching {
             val plain = decryptBytes(indexFile.readBytes())
@@ -234,6 +257,36 @@ class ChatHistoryStore(context: Context) {
                 }
             }
 
+            val aliases = HashMap<String, String>()
+            root.optJSONObject("aliases")?.let { aliasObj ->
+                val keys = aliasObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = aliasObj.optString(k, "").trim()
+                    if (v.isNotBlank()) aliases[k] = v.take(32)
+                }
+            }
+
+            val groups = HashMap<String, GroupRoomUiModel>()
+            val groupsArr = root.optJSONArray("groups") ?: JSONArray()
+            for (i in 0 until groupsArr.length()) {
+                val obj = groupsArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").lowercase()
+                val secret = obj.optString("secret")
+                val name = obj.optString("name")
+                if (!id.matches(Regex("[0-9a-fA-F]{16}")) || secret.isBlank() || name.isBlank()) continue
+                groups[id] = GroupRoomUiModel(
+                    groupIdHex = id,
+                    name = name.take(32),
+                    secret = secret,
+                    isPublic = obj.optBoolean("public", false),
+                    members = buildSet {
+                        val arr = obj.optJSONArray("members") ?: JSONArray()
+                        for (j in 0 until arr.length()) arr.optString(j).takeIf(String::isNotBlank)?.let(::add)
+                    },
+                )
+            }
+
             val profiles = HashMap<String, PeerProfileUiModel>()
             val profArr = root.optJSONArray("profiles") ?: JSONArray()
             for (i in 0 until profArr.length()) {
@@ -255,8 +308,8 @@ class ChatHistoryStore(context: Context) {
                 }
             }
 
-            LoadedChatHistory(messages, unread, peers, profiles, hiddenChats)
-        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptySet()))
+            LoadedChatHistory(messages, unread, peers, aliases, groups, profiles, hiddenChats)
+        }.getOrDefault(LoadedChatHistory(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet()))
     }
 
     fun clearAll() {

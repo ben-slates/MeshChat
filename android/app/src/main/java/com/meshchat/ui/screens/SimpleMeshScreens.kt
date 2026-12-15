@@ -92,14 +92,14 @@ private fun formatTime(ms: Long): String =
 private fun formatFullTimestamp(ms: Long): String =
     SimpleDateFormat("HH:mm:ss, dd MMM yyyy", Locale.getDefault()).format(Date(ms))
 
-/** WhatsApp 3-state delivery ticks: 1 gray (Sent), 2 gray (Delivered), 2 blue (Read). */
+/** Delivery ticks distinguish a mesh send from peer-confirmed direct delivery/read. */
 @Composable
 fun DeliveryTicksIcon(
     status: MessageDeliveryState,
     sizeDp: Int = 15,
 ) {
     val icon = when (status) {
-        MessageDeliveryState.SENDING -> Icons.Default.Done
+        MessageDeliveryState.SENDING, MessageDeliveryState.SENT_TO_MESH -> Icons.Default.Done
         MessageDeliveryState.DELIVERED, MessageDeliveryState.READ -> Icons.Default.DoneAll
         MessageDeliveryState.RECEIVED -> return
     }
@@ -288,22 +288,27 @@ fun ChatsTab(
     var chatsPendingDelete by remember { mutableStateOf<List<ChatRow>?>(null) }
 
     val peerMap = state.peers.associateBy { it.deviceIdHex }
-    val allChatIds = (state.peers.map { it.deviceIdHex } + state.messages.map { it.chatId }).distinct()
+    val allChatIds = (state.peers.map { it.deviceIdHex } + state.messages.map { it.chatId } + state.groups.keys).distinct()
 
     val allRows = allChatIds.map { cid ->
         val peer = peerMap[cid]
         val last = state.messages.lastOrNull { it.chatId == cid && it.kind == MediaKindUi.TEXT }
-        val title = peer?.displayName
+        val room = state.groups[cid]
+        val title = room?.name
+            ?: state.contactAliases[cid]
+            ?: peer?.displayName
             ?: state.knownPeerNames[cid]
             ?: last?.takeIf { !it.isOutgoing }?.senderName
             ?: "Mesh User"
         val sub = when {
+            room?.isPublic == true -> "Public mesh room"
+            room != null -> "Encrypted group • ${room.members.size} member(s)"
             peer == null -> "Offline • Store & forward"
             peer.hopCount == 0 -> "Direct Bluetooth"
             else -> "Via ${peer.hopCount} relay phone(s)"
         }
         val unread = state.unreadCounts[cid] ?: 0
-        ChatRow(cid, title, sub, false, last, unread)
+        ChatRow(cid, title, sub, room != null, last, unread)
     }
         .sortedByDescending { it.lastMsg?.timestampMs ?: 0L }
         .filterNot { it.id in state.hiddenChatIds }
@@ -518,7 +523,57 @@ fun NearbyTab(
     onRefresh: () -> Unit,
     onOpenChat: (chatId: String, title: String, subtitle: String, isGroup: Boolean) -> Unit,
     onOpenContactInfo: (peerIdHex: String) -> Unit,
+    onCreateGroup: (name: String, memberIds: Set<String>) -> Unit,
 ) {
+    var showCreateGroup by remember { mutableStateOf(false) }
+    var groupName by remember { mutableStateOf("") }
+    var selectedMembers by remember { mutableStateOf<Set<String>>(emptySet()) }
+    if (showCreateGroup) {
+        AlertDialog(
+            onDismissRequest = { showCreateGroup = false },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Create private group", color = MeshColors.PrimaryText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose a name and invite discovered peers. The group key is sent only in E2E-encrypted direct messages. Members can share the key; it cannot be revoked individually.", color = MeshColors.SecondaryText, fontSize = 13.sp)
+                    OutlinedTextField(value = groupName, onValueChange = { groupName = it.take(32) }, label = { Text("Group name") }, singleLine = true)
+                    Text("INVITE MEMBERS (${selectedMembers.size})", color = MeshColors.PrimaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (state.peers.isEmpty()) {
+                        Text("Discover peers first to invite members.", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                    } else {
+                        Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                            state.peers.forEach { peer ->
+                                val name = state.contactAliases[peer.deviceIdHex] ?: peer.displayName
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        selectedMembers = if (peer.deviceIdHex in selectedMembers) selectedMembers - peer.deviceIdHex else selectedMembers + peer.deviceIdHex
+                                    }.padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(checked = peer.deviceIdHex in selectedMembers, onCheckedChange = { checked ->
+                                        selectedMembers = if (checked) selectedMembers + peer.deviceIdHex else selectedMembers - peer.deviceIdHex
+                                    })
+                                    Column {
+                                        Text(name, color = MeshColors.PrimaryText)
+                                        Text(if (peer.hopCount == 0) "Direct BLE" else "${peer.hopCount} relay hop(s)", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = groupName.isNotBlank() && selectedMembers.isNotEmpty(), onClick = {
+                    onCreateGroup(groupName, selectedMembers)
+                    groupName = ""
+                    selectedMembers = emptySet()
+                    showCreateGroup = false
+                }) { Text("Create & invite", color = MeshColors.PrimaryAccent) }
+            },
+            dismissButton = { TextButton(onClick = { showCreateGroup = false }) { Text("Cancel", color = MeshColors.SecondaryText) } },
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -555,13 +610,33 @@ fun NearbyTab(
             }
         }
 
+        val publicRoom = state.groups.values.firstOrNull { it.isPublic }
+        if (publicRoom != null) {
+            Spacer(Modifier.height(12.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MeshColors.SecondaryBackground),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().clickable {
+                    onOpenChat(publicRoom.groupIdHex, publicRoom.name, "PUBLIC • visible to anyone on this mesh", true)
+                },
+            ) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    UserAvatar(name = publicRoom.name, isGroup = true, sizeDp = 42)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Nearby Public", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold)
+                        Text("Shared room • anyone on this mesh can read", color = MeshColors.Warning, fontSize = 11.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open public room", tint = MeshColors.PrimaryAccent)
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
-        Text(
-            "DISCOVERED PEOPLE (${state.peers.size})",
-            color = MeshColors.SecondaryText,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("MESH PEERS (${state.peers.size})", color = MeshColors.SecondaryText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showCreateGroup = true }) { Text("+ New group", color = MeshColors.PrimaryAccent) }
+        }
         Spacer(Modifier.height(8.dp))
 
         if (state.peers.isEmpty()) {
@@ -577,23 +652,24 @@ fun NearbyTab(
                 items(state.peers) { peer ->
                     val sub = if (peer.hopCount == 0) "Direct Bluetooth • E2E Encrypted" else "Via ${peer.hopCount} relay phone(s) • E2E Encrypted"
                     val profile = state.peerProfiles[peer.deviceIdHex]
+                    val contactName = state.contactAliases[peer.deviceIdHex] ?: peer.displayName
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MeshColors.CardSurface),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenChat(peer.deviceIdHex, peer.displayName, sub, false) },
+                            .clickable { onOpenChat(peer.deviceIdHex, contactName, sub, false) },
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.clickable { onOpenContactInfo(peer.deviceIdHex) }) {
                                 UserAvatar(
-                                    name = peer.displayName,
+                                    name = contactName,
                                     sizeDp = 46,
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(peer.displayName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                Text(contactName, color = MeshColors.PrimaryText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                                 if (!profile?.bio.isNullOrBlank()) {
                                     Text(
                                         profile!!.bio,
@@ -698,7 +774,7 @@ fun ChatThreadScreen(
                         infoTargetMsg = msg
                         actionTargetMsg = null
                     }
-                    if (msg.isOutgoing && msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
+                    if (!isGroup && msg.isOutgoing && msg.kind == MediaKindUi.TEXT && !msg.isDeleted) {
                         MessageActionRow(Icons.Default.Edit, "Edit") {
                             editTargetMsg = msg
                             actionTargetMsg = null
@@ -745,6 +821,17 @@ fun ChatThreadScreen(
                     }
 
                     if (liveMsg.isOutgoing) {
+                        if (liveMsg.isGroup) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Done, contentDescription = null, tint = MeshColors.SecondaryText, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Sent to group mesh", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text(formatFullTimestamp(liveMsg.timestampMs), color = MeshColors.SecondaryText, fontSize = 12.sp)
+                                    Text("Individual delivery/read receipts are unavailable in groups.", color = MeshColors.SecondaryText, fontSize = 11.sp)
+                                }
+                            }
+                        } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.DoneAll, contentDescription = null, tint = MeshColors.ReadTickBlue, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
@@ -778,6 +865,7 @@ fun ChatThreadScreen(
                                 Text("Sent", color = MeshColors.PrimaryText, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                                 Text(formatFullTimestamp(liveMsg.timestampMs), color = MeshColors.SecondaryText, fontSize = 12.sp)
                             }
+                        }
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -844,7 +932,7 @@ fun ChatThreadScreen(
             title = { Text("Delete message?", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (msg.isOutgoing && !msg.isDeleted) {
+                    if (!isGroup && msg.isOutgoing && !msg.isDeleted) {
                         TextButton(
                             onClick = {
                                 onDeleteForEveryone(msg.messageIdHex)
@@ -881,7 +969,7 @@ fun ChatThreadScreen(
             title = { Text("Delete ${messages.size} selected message${if (messages.size == 1) "" else "s"}?", color = MeshColors.PrimaryText) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (messages.all { it.isOutgoing && !it.isDeleted }) {
+                    if (!isGroup && messages.all { it.isOutgoing && !it.isDeleted }) {
                         TextButton(
                             onClick = {
                                 messages.forEach { onDeleteForEveryone(it.messageIdHex) }
@@ -1378,10 +1466,8 @@ fun SimpleSettingsTab(
     onToggleBiometricLock: (Boolean) -> Unit,
     onToggleBackground: (Boolean) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
-    onReset: () -> Unit,
 ) {
     var showQrDialog by remember { mutableStateOf(false) }
-    var showResetConfirm by remember { mutableStateOf(false) }
 
     if (showQrDialog) {
         val qrBitmap = remember(state.deviceIdHex, state.displayName, state.bio) {
@@ -1416,34 +1502,6 @@ fun SimpleSettingsTab(
             confirmButton = {
                 TextButton(onClick = { showQrDialog = false }) {
                     Text("Done", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
-                }
-            },
-        )
-    }
-
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            containerColor = MeshColors.CardSurface,
-            title = { Text("Clear Identity & Keys?", color = MeshColors.PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "This wipes your local profile and generates brand-new encryption keys. Existing peers will see you as a new contact.",
-                    color = MeshColors.SecondaryText,
-                    fontSize = 14.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showResetConfirm = false
-                    onReset()
-                }) {
-                    Text("Clear", color = MeshColors.Error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
-                    Text("Cancel", color = MeshColors.SecondaryText)
                 }
             },
         )
@@ -1554,21 +1612,6 @@ fun SimpleSettingsTab(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { showResetConfirm = true }
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MeshColors.Error, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(18.dp))
-            Column {
-                Text("Clear Identity & Reset Keys", color = MeshColors.Error, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("Wipe local profile and generate new encryption keys", color = MeshColors.SecondaryText, fontSize = 12.sp)
-            }
-        }
         Spacer(Modifier.height(24.dp))
     }
 }

@@ -16,7 +16,7 @@ use crate::dedup::DedupCache;
 use crate::error::CoreError;
 use crate::identity::{DeviceId, DeviceIdentity, PublicIdentity, BROADCAST_ID};
 use crate::packet::{
-    MeshPacket, MessageId, PacketType, DEFAULT_TTL, FLAG_ENCRYPTED, MESH_VERSION,
+    MeshPacket, MessageId, PacketType, DEFAULT_TTL, FLAG_DIRECT_ONLY, FLAG_ENCRYPTED, MESH_VERSION,
 };
 use crate::peer::{PeerTable, DEFAULT_PEER_TIMEOUT_MS};
 use crate::scheduler::{BackoffConfig, ScheduledTx, TxPriority, TxScheduler};
@@ -282,7 +282,11 @@ impl MeshNode {
         }
 
         let mut events = Vec::new();
-        let hops = self.config.default_ttl.saturating_sub(pkt.ttl);
+        let hops = if pkt.flags & FLAG_DIRECT_ONLY != 0 {
+            0
+        } else {
+            self.config.default_ttl.saturating_sub(pkt.ttl)
+        };
 
         // 3. Authenticate sender signature BEFORE processing or forwarding.
         match pkt.packet_type {
@@ -299,11 +303,11 @@ impl MeshNode {
                 // Flush any store-and-forward messages waiting for this peer!
                 self.flush_store_and_forward_for(pub_id.device_id, now_ms)?;
             }
-            PacketType::DirectMessage | PacketType::GroupMessage | PacketType::Ack | PacketType::KeyExchange => {
-                let sender_pub = self
-                    .peers
-                    .get(&pkt.sender_id)
-                    .map(|r| r.identity.clone());
+            PacketType::DirectMessage
+            | PacketType::GroupMessage
+            | PacketType::Ack
+            | PacketType::KeyExchange => {
+                let sender_pub = self.peers.get(&pkt.sender_id).map(|r| r.identity.clone());
 
                 match sender_pub {
                     Some(peer_id) => {
@@ -364,8 +368,7 @@ impl MeshNode {
                             let mut ack_id_bytes = [0u8; 8];
                             ack_id_bytes.copy_from_slice(&pkt.payload);
                             let acked_id = MessageId(ack_id_bytes);
-                            self.store_and_forward
-                                .retain(|m| m.message_id != acked_id);
+                            self.store_and_forward.retain(|m| m.message_id != acked_id);
                             events.push(MeshEvent::MessageAcknowledged {
                                 from: pkt.sender_id,
                                 message_id: acked_id,
@@ -416,12 +419,12 @@ impl MeshNode {
         msg_id: MessageId,
         plaintext: &[u8],
     ) -> Result<MeshPacket, CoreError> {
-        let peer_pub = self
+        let peer = self
             .peers
             .get(&dest_id)
-            .ok_or_else(|| CoreError::UnknownPeer(dest_id.to_hex()))?
-            .identity
-            .clone();
+            .ok_or_else(|| CoreError::UnknownPeer(dest_id.to_hex()))?;
+        let direct_only = peer.hop_count == 0;
+        let peer_pub = peer.identity.clone();
         let keys = SessionKeys::derive(&self.identity, &peer_pub)?;
         let seq = self.next_outbound_seq(dest_id);
         let nonce = self
@@ -433,8 +436,12 @@ impl MeshNode {
         let mut pkt = MeshPacket {
             version: MESH_VERSION,
             packet_type: PacketType::DirectMessage,
-            ttl: self.config.default_ttl,
-            flags: FLAG_ENCRYPTED,
+            ttl: if direct_only {
+                1
+            } else {
+                self.config.default_ttl
+            },
+            flags: FLAG_ENCRYPTED | if direct_only { FLAG_DIRECT_ONLY } else { 0 },
             sender_id: self.identity.device_id(),
             dest_id,
             message_id: msg_id,
@@ -451,11 +458,19 @@ impl MeshNode {
 
     fn enqueue_ack(&mut self, dest_id: DeviceId, acked_msg_id: MessageId, now_ms: u64) {
         let seq = self.next_outbound_seq(dest_id);
+        let direct_only = self
+            .peers
+            .get(&dest_id)
+            .is_some_and(|peer| peer.hop_count == 0);
         let mut pkt = MeshPacket {
             version: MESH_VERSION,
             packet_type: PacketType::Ack,
-            ttl: self.config.default_ttl,
-            flags: 0,
+            ttl: if direct_only {
+                1
+            } else {
+                self.config.default_ttl
+            },
+            flags: if direct_only { FLAG_DIRECT_ONLY } else { 0 },
             sender_id: self.identity.device_id(),
             dest_id,
             message_id: MessageId::random(),

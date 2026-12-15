@@ -12,5 +12,7 @@ pub mod storage;
 
 pub use error::CoreError;
 pub use identity::{DeviceId, DeviceIdentity, IdentitySecretBundle, PublicIdentity, BROADCAST_ID};
-pub use packet::{MeshPacket, MessageId, PacketType, DEFAULT_TTL, MESH_VERSION};
+pub use packet::{
+    MeshPacket, MessageId, PacketType, DEFAULT_TTL, FLAG_DIRECT_ONLY, FLAG_ENCRYPTED, MESH_VERSION,
+};
 pub use routing::{MeshConfig, MeshEvent, MeshNode};

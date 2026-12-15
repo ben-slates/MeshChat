@@ -45,10 +45,6 @@ class KeystoreIdentityStore(context: Context) {
         return String(cipher.doFinal(ct), Charsets.UTF_8)
     }
 
-    fun clearIdentity() {
-        prefs.edit().clear().apply()
-    }
-
     fun hasStoredIdentity(): Boolean = prefs.contains(KEY_CIPHERTEXT)
 
     private fun getOrCreateMasterKey(): SecretKey {

@@ -89,10 +89,9 @@ fun BiometricLockScreen(
 @Composable
 fun EditProfileScreen(
     state: MeshUiState,
-    onSave: (String, String) -> Unit,
+    onSave: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    var nameInput by remember(state.displayName) { mutableStateOf(state.displayName) }
     var bioInput by remember(state.bio) { mutableStateOf(state.bio) }
 
     Scaffold(
@@ -124,15 +123,17 @@ fun EditProfileScreen(
             UserAvatar(name = state.displayName, sizeDp = 96)
 
             Spacer(Modifier.height(28.dp))
-            OutlinedTextField(
-                value = nameInput,
-                onValueChange = { if (it.length <= 24) nameInput = it },
-                label = { Text("Name") },
-                supportingText = { Text("Visible to nearby & multi-hop mesh peers", color = MeshColors.SecondaryText) },
-                singleLine = true,
+            Surface(
+                color = MeshColors.CardSurface,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                modifier = Modifier.fillMaxWidth().border(1.dp, MeshColors.CardBorder, RoundedCornerShape(14.dp)),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("STABLE DEVICE NAME", color = MeshColors.PrimaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(state.displayName, color = MeshColors.PrimaryText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Fixed at identity creation to keep your verified identity consistent.", color = MeshColors.SecondaryText, fontSize = 12.sp)
+                }
+            }
             Spacer(Modifier.height(14.dp))
             OutlinedTextField(
                 value = bioInput,
@@ -145,7 +146,7 @@ fun EditProfileScreen(
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = {
-                    onSave(nameInput, bioInput)
+                    onSave(bioInput)
                     onBack()
                 },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
@@ -203,8 +204,8 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                 body = "• Bluetooth (Scan, Advertise, Connect): Used exclusively to discover nearby MeshChat devices and relay encrypted packets.\n• Notifications: Used to keep the background Bluetooth relay active and alert you of incoming messages.",
             )
             PolicySection(
-                title = "5. Data Control & Instant Wipe",
-                body = "All profile details and keys remain strictly on your device. You can permanently wipe your identity and regenerate fresh cryptographic keys at any time from Settings → Clear Identity & Reset Keys.",
+                title = "5. Stable Identity & Local Data",
+                body = "Your cryptographic identity and verified display name are created once and stay fixed on this installation. You can edit your bio and give contacts local nicknames. Back up your device securely; reinstalling the app may make the identity unrecoverable.",
             )
             Spacer(Modifier.height(16.dp))
         }
@@ -234,17 +235,50 @@ fun PeerProfileScreen(
     peerIdHex: String,
     state: MeshUiState,
     onOpenChat: () -> Unit,
+    onRenameContact: (String) -> Unit,
     onRefreshProfile: () -> Unit,
     onBack: () -> Unit,
 ) {
     val livePeer = state.peers.firstOrNull { it.deviceIdHex == peerIdHex }
     val profile = state.peerProfiles[peerIdHex]
-    val displayName = livePeer?.displayName
+    val profileName = livePeer?.displayName
         ?: profile?.displayName?.takeIf { it.isNotBlank() }
         ?: state.knownPeerNames[peerIdHex]
         ?: "Mesh User"
+    val displayName = state.contactAliases[peerIdHex] ?: profileName
+    var showRenameDialog by remember(peerIdHex) { mutableStateOf(false) }
+    var nickname by remember(peerIdHex, state.contactAliases[peerIdHex]) {
+        mutableStateOf(state.contactAliases[peerIdHex].orEmpty())
+    }
     val bio = profile?.bio?.takeIf { it.isNotBlank() }
         ?: if (livePeer != null) "Hey there! I am using MeshChat." else "No bio shared yet"
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = MeshColors.CardSurface,
+            title = { Text("Name this contact", color = MeshColors.PrimaryText) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This nickname is only visible on your device. Their verified identity stays the same.", color = MeshColors.SecondaryText)
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it.take(32) },
+                        singleLine = true,
+                        label = { Text("Contact nickname") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRenameContact(nickname)
+                    showRenameDialog = false
+                }) { Text("Save", color = MeshColors.PrimaryAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancel", color = MeshColors.SecondaryText) }
+            },
+        )
+    }
     Scaffold(
         containerColor = MeshColors.Background,
         contentWindowInsets = WindowInsets.statusBars,
@@ -279,6 +313,9 @@ fun PeerProfileScreen(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
             )
+            if (displayName != profileName) {
+                Text("Verified name: $profileName", color = MeshColors.SecondaryText, fontSize = 12.sp)
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 "@$peerIdHex",
@@ -303,14 +340,17 @@ fun PeerProfileScreen(
                     Text("Message", color = MeshColors.Background, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
-                    onClick = onRefreshProfile,
+                    onClick = { showRenameDialog = true },
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = RoundedCornerShape(23.dp),
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Sync Profile", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
+                    Text("Rename", color = MeshColors.PrimaryAccent, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            TextButton(onClick = onRefreshProfile) {
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = MeshColors.PrimaryAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sync verified profile", color = MeshColors.PrimaryAccent)
             }
 
             Spacer(Modifier.height(22.dp))

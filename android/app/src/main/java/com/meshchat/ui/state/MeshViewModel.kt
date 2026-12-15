@@ -25,7 +25,7 @@ import uniffi.meshchat_ffi.MediaKindFfi
 import uniffi.meshchat_ffi.MeshEngine
 import uniffi.meshchat_ffi.MeshEventFfi
 
-enum class MessageDeliveryState { SENDING, DELIVERED, READ, RECEIVED }
+enum class MessageDeliveryState { SENDING, SENT_TO_MESH, DELIVERED, READ, RECEIVED }
 
 enum class MediaKindUi { TEXT, IMAGE, VOICE_NOTE }
 
@@ -42,6 +42,14 @@ data class PeerProfileUiModel(
     val displayName: String,
     val bio: String = "",
     val updatedAtMs: Long = 0L,
+)
+
+data class GroupRoomUiModel(
+    val groupIdHex: String,
+    val name: String,
+    val secret: String,
+    val members: Set<String> = emptySet(),
+    val isPublic: Boolean = false,
 )
 
 data class ChatMessageUiModel(
@@ -81,6 +89,8 @@ data class MeshUiState(
     val biometricLockEnabled: Boolean = false,
     val peers: List<PeerUiModel> = emptyList(),
     val knownPeerNames: Map<String, String> = emptyMap(),
+    val contactAliases: Map<String, String> = emptyMap(),
+    val groups: Map<String, GroupRoomUiModel> = emptyMap(),
     val peerProfiles: Map<String, PeerProfileUiModel> = emptyMap(),
     val messages: List<ChatMessageUiModel> = emptyList(),
     val unreadCounts: Map<String, Int> = emptyMap(),
@@ -105,6 +115,11 @@ data class MeshUiState(
  */
 class MeshViewModel(application: Application) : AndroidViewModel(application) {
 
+    companion object {
+        const val PUBLIC_ROOM_ID = "0000000000000001"
+        private const val PUBLIC_ROOM_SECRET = "meshchat-public-nearby-room-v1"
+    }
+
     private val btMesh = BluetoothMeshEngine(application.applicationContext)
     private val notifier = MessageNotifier(application.applicationContext)
     private val keystore = KeystoreIdentityStore(application.applicationContext)
@@ -120,6 +135,14 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             hasIdentity = keystore.hasStoredIdentity(),
             bio = profilePrefs.getString("bio", "Hey there! I am using MeshChat.") ?: "Hey there! I am using MeshChat.",
             biometricLockEnabled = profilePrefs.getBoolean("biometric_lock", false),
+            groups = mapOf(
+                PUBLIC_ROOM_ID to GroupRoomUiModel(
+                    groupIdHex = PUBLIC_ROOM_ID,
+                    name = "Nearby Public",
+                    secret = PUBLIC_ROOM_SECRET,
+                    isPublic = true,
+                ),
+            ),
         )
     )
     val uiState: StateFlow<MeshUiState> = _uiState.asStateFlow()
@@ -134,8 +157,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             if (restored != null) {
                 attachEngine(restored)
             } else {
-                runCatching { keystore.clearIdentity() }
-                _uiState.update { it.copy(hasIdentity = false) }
+                _uiState.update {
+                    it.copy(
+                        setupError = "Saved identity could not be unlocked. It was preserved; reinstalling or creating a new identity was blocked to protect peer identity consistency.",
+                        statusText = "Identity recovery required",
+                    )
+                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -143,6 +170,8 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             if (loaded.messages.isNotEmpty() ||
                 loaded.unreadCounts.isNotEmpty() ||
                 loaded.knownPeerNames.isNotEmpty() ||
+                loaded.contactAliases.isNotEmpty() ||
+                loaded.groups.isNotEmpty() ||
                 loaded.peerProfiles.isNotEmpty() ||
                 loaded.hiddenChatIds.isNotEmpty()
             ) {
@@ -151,7 +180,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                         .distinctBy { it.messageIdHex }
                         .sortedBy { it.timestampMs }
                     val mergedNames = loaded.knownPeerNames + cur.knownPeerNames
+                    val mergedAliases = loaded.contactAliases + cur.contactAliases
                     val mergedProfiles = loaded.peerProfiles + cur.peerProfiles
+                    val mergedGroups = cur.groups + loaded.groups
                     val mergedUnread = HashMap<String, Int>(loaded.unreadCounts).apply {
                         for ((k, v) in cur.unreadCounts) {
                             this[k] = (this[k] ?: 0) + v
@@ -161,10 +192,15 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     cur.copy(
                         messages = mergedMessages,
                         knownPeerNames = mergedNames,
+                        contactAliases = mergedAliases,
+                        groups = mergedGroups,
                         peerProfiles = mergedProfiles,
                         unreadCounts = mergedUnread,
                         hiddenChatIds = loaded.hiddenChatIds + cur.hiddenChatIds,
                     )
+                }
+                _uiState.value.groups.values.forEach { room ->
+                    runCatching { engine?.joinGroup(room.groupIdHex, room.secret) }
                 }
             }
         }
@@ -180,6 +216,8 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                     messages = cur.messages,
                     unreadCounts = cur.unreadCounts,
                     knownPeerNames = cur.knownPeerNames,
+                    contactAliases = cur.contactAliases,
+                    groups = cur.groups,
                     peerProfiles = cur.peerProfiles,
                     hiddenChatIds = cur.hiddenChatIds,
                 )
@@ -232,15 +270,27 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 statusText = "Bluetooth Mesh Ready",
             )
         }
+        _uiState.value.groups.values.forEach { room ->
+            runCatching { meshEngine.joinGroup(room.groupIdHex, room.secret) }
+        }
     }
 
     fun setupIdentity(displayName: String) {
+        if (keystore.hasStoredIdentity()) {
+            _uiState.update {
+                it.copy(
+                    hasIdentity = true,
+                    setupError = "An identity is already stored on this device. Creating another identity is blocked.",
+                )
+            }
+            return
+        }
         val clean = displayName.trim().ifEmpty { "User" }.take(24)
         _uiState.update { it.copy(setupError = null, statusText = "Generating Ed25519 + X25519 keys...") }
         viewModelScope.launch(Dispatchers.Default) {
             runCatching {
                 val created = MeshEngine.newRandom(clean)
-                runCatching { keystore.saveSecretBundleJson(created.exportSecretJson()) }
+                keystore.saveSecretBundleJson(created.exportSecretJson())
                 attachEngine(created)
             }.onFailure { err ->
                 _uiState.update {
@@ -302,13 +352,18 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         val bytes = obj.toString().toByteArray(Charsets.UTF_8)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                eng.sendDirectMedia(peerIdHex, MediaKindFfi.CONTROL, bytes, System.currentTimeMillis().toULong())
+                val now = System.currentTimeMillis().toULong()
+                if (_uiState.value.groups.containsKey(peerIdHex)) {
+                    eng.sendGroupMedia(peerIdHex, MediaKindFfi.CONTROL, bytes, now)
+                } else {
+                    eng.sendDirectMedia(peerIdHex, MediaKindFfi.CONTROL, bytes, now)
+                }
             }
         }
     }
 
     private fun sendReadReceipt(peerIdHex: String, messageIds: List<String>) {
-        if (messageIds.isEmpty()) return
+        if (messageIds.isEmpty() || _uiState.value.groups.containsKey(peerIdHex)) return
         val arr = org.json.JSONArray()
         for (id in messageIds) arr.put(id)
         val obj = org.json.JSONObject().apply {
@@ -319,6 +374,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun editMessage(chatId: String, messageIdHex: String, newText: String) {
+        if (_uiState.value.groups.containsKey(chatId)) return
         val clean = newText.trim()
         if (clean.isEmpty()) return
         var applied = false
@@ -373,6 +429,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteMessageForEveryone(chatId: String, messageIdHex: String) {
+        if (_uiState.value.groups.containsKey(chatId)) return
         var applied = false
         _uiState.update { cur ->
             val updated = cur.messages.map { m ->
@@ -490,11 +547,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         chatId: String,
         text: String,
         replyTo: ChatMessageUiModel? = null,
+        isGroup: Boolean = false,
     ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         if (replyTo == null) {
-            sendMediaInternal(chatId, MediaKindFfi.TEXT, MediaKindUi.TEXT, clean.toByteArray(Charsets.UTF_8), clean)
+            sendMediaInternal(chatId, MediaKindFfi.TEXT, MediaKindUi.TEXT, clean.toByteArray(Charsets.UTF_8), clean, isGroup = isGroup)
         } else {
             val payload = org.json.JSONObject().apply {
                 put("op", "message")
@@ -512,6 +570,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 replyToMessageId = replyTo.messageIdHex,
                 replyToText = replyTo.text.take(240),
                 replyToSender = replyTo.senderName.take(60),
+                isGroup = isGroup,
             )
         }
     }
@@ -545,11 +604,16 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         replyToMessageId: String? = null,
         replyToText: String? = null,
         replyToSender: String? = null,
+        isGroup: Boolean = false,
     ) {
         val eng = engine ?: return
         val now = System.currentTimeMillis()
         runCatching {
-            val msgId = eng.sendDirectMedia(chatId, ffiKind, data, now.toULong())
+            val msgId = if (isGroup) {
+                eng.sendGroupMedia(chatId, ffiKind, data, now.toULong())
+            } else {
+                eng.sendDirectMedia(chatId, ffiKind, data, now.toULong())
+            }
             if (uiKind != MediaKindUi.TEXT) {
                 historyStore.saveMedia(msgId, data)
             }
@@ -562,9 +626,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                 mediaBytes = if (uiKind == MediaKindUi.TEXT) null else data,
                 mediaDurationMs = durationMs,
                 isOutgoing = true,
-                isGroup = false,
+                isGroup = isGroup,
                 timestampMs = now,
-                status = MessageDeliveryState.SENDING,
+                status = if (isGroup) MessageDeliveryState.SENT_TO_MESH else MessageDeliveryState.SENDING,
                 replyToMessageId = replyToMessageId,
                 replyToText = replyToText,
                 replyToSender = replyToSender,
@@ -595,28 +659,12 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(foregroundServiceEnabled = enabled) }
     }
 
-    fun updateProfile(newName: String, newBio: String) {
-        val cleanName = newName.trim().ifEmpty { _uiState.value.displayName.ifEmpty { "User" } }.take(24)
+    fun updateProfile(newBio: String) {
         val cleanBio = newBio.trim().take(120)
         profilePrefs.edit().putString("bio", cleanBio).apply()
-
-        viewModelScope.launch(Dispatchers.Default) {
-            runCatching {
-                val secretJson = keystore.loadSecretBundleJson()
-                if (secretJson != null) {
-                    val obj = org.json.JSONObject(secretJson)
-                    obj.put("display_name", cleanName)
-                    val updatedJson = obj.toString()
-                    keystore.saveSecretBundleJson(updatedJson)
-                    val updatedEngine = MeshEngine.fromSecretJson(updatedJson)
-                    engine?.close()
-                    engine = updatedEngine
-                    updatedEngine.announce(System.currentTimeMillis().toULong())
-                }
-            }
+        viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    displayName = cleanName,
                     bio = cleanBio,
                     statusText = "Profile updated",
                 )
@@ -625,14 +673,53 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetIdentity() {
-        stopAll()
-        engine = null
-        sentProfileRevisions.clear()
-        runCatching { keystore.clearIdentity() }
-        runCatching { historyStore.clearAll() }
-        profilePrefs.edit().clear().apply()
-        _uiState.update { MeshUiState(hasIdentity = false) }
+    /** Save a device-local nickname without changing the peer's signed profile or cryptographic ID. */
+    fun renameContact(peerIdHex: String, nickname: String) {
+        val peerId = peerIdHex.trim()
+        if (peerId.isEmpty()) return
+        val clean = nickname.trim().take(32)
+        _uiState.update { cur ->
+            cur.copy(contactAliases = if (clean.isEmpty()) cur.contactAliases - peerId else cur.contactAliases + (peerId to clean))
+        }
+        schedulePersistHistory()
+    }
+
+    fun createGroup(name: String, memberIds: Set<String>) {
+        val cleanName = name.trim().take(32)
+        if (cleanName.isEmpty()) return
+        val eng = engine ?: return
+        val invitees = memberIds.filter { id -> _uiState.value.peers.any { it.deviceIdHex == id } }.toSet()
+        if (invitees.isEmpty()) {
+            _uiState.update { it.copy(statusText = "Select at least one currently discovered group member") }
+            return
+        }
+        var roomId = randomHex(8)
+        while (roomId in _uiState.value.groups) roomId = randomHex(8)
+        val secret = randomHex(32)
+        val members = invitees + _uiState.value.deviceIdHex
+        val room = GroupRoomUiModel(roomId, cleanName, secret, members)
+        runCatching { eng.joinGroup(roomId, secret) }.onFailure { err ->
+            _uiState.update { it.copy(statusText = "Could not create group: ${err.message}") }
+            return
+        }
+        _uiState.update { it.copy(groups = it.groups + (roomId to room), hiddenChatIds = it.hiddenChatIds - roomId, statusText = "Group created • inviting ${invitees.size} member(s)") }
+        val invite = org.json.JSONObject().apply {
+            put("op", "group_invite")
+            put("groupId", roomId)
+            put("name", cleanName)
+            put("secret", secret)
+            put("members", org.json.JSONArray(members.toList()))
+        }.toString().toByteArray(Charsets.UTF_8)
+        invitees.forEach { peerId ->
+            runCatching { eng.sendDirectMedia(peerId, MediaKindFfi.CONTROL, invite, System.currentTimeMillis().toULong()) }
+        }
+        schedulePersistHistory()
+    }
+
+    private fun randomHex(size: Int): String {
+        val bytes = ByteArray(size)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 
     private fun stopAll() {
@@ -686,6 +773,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             var hiddenChats = cur.hiddenChatIds
             var names = cur.knownPeerNames + nameById
             var profiles = cur.peerProfiles
+            var groups = cur.groups
             for ((pid, prof) in incomingProfiles) {
                 profiles = profiles + (pid to prof)
                 if (prof.displayName.isNotBlank()) {
@@ -710,6 +798,26 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                                 val op = obj.optString("op")
                                 val now = System.currentTimeMillis()
                                 when (op) {
+                                    "group_invite" -> {
+                                        val groupId = obj.optString("groupId").lowercase()
+                                        val groupName = obj.optString("name").trim().take(32)
+                                        val secret = obj.optString("secret")
+                                        val existing = groups[groupId]
+                                        if (groupId.matches(Regex("[0-9a-fA-F]{16}")) &&
+                                            groupName.isNotBlank() && secret.matches(Regex("[0-9a-f]{64}")) &&
+                                            (existing == null || existing.secret == secret)
+                                        ) {
+                                            eng.joinGroup(groupId, secret)
+                                            val members = buildSet {
+                                                val arr = obj.optJSONArray("members") ?: org.json.JSONArray()
+                                                for (i in 0 until arr.length()) arr.optString(i).takeIf(String::isNotBlank)?.let(::add)
+                                                add(ev.fromHex)
+                                                add(_uiState.value.deviceIdHex)
+                                            }
+                                            groups = groups + (groupId to GroupRoomUiModel(groupId, groupName, secret, members))
+                                            status = "Joined invited group: $groupName"
+                                        }
+                                    }
                                     "message" -> {
                                         val text = obj.optString("text").trim()
                                         if (text.isNotEmpty() && msgs.none { it.messageIdHex == ev.messageIdHex }) {
@@ -718,7 +826,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                                             msgs = msgs + ChatMessageUiModel(
                                                 messageIdHex = ev.messageIdHex,
                                                 chatId = ev.fromHex,
-                                                senderName = names[ev.fromHex] ?: "Mesh User",
+                                                 senderName = cur.contactAliases[ev.fromHex] ?: names[ev.fromHex] ?: "Mesh User",
                                                 kind = MediaKindUi.TEXT,
                                                 text = text,
                                                 isOutgoing = false,
@@ -735,7 +843,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                                                 immediateReadsToSend.getOrPut(ev.fromHex) { ArrayList() }.add(ev.messageIdHex)
                                             } else {
                                                 unread = unread + (ev.fromHex to ((unread[ev.fromHex] ?: 0) + 1))
-                                                notifier.notifyMessage(names[ev.fromHex] ?: "Mesh User", text, ev.messageIdHex.hashCode())
+                                                 notifier.notifyMessage(cur.contactAliases[ev.fromHex] ?: names[ev.fromHex] ?: "Mesh User", text, ev.messageIdHex.hashCode())
                                             }
                                         }
                                     }
@@ -810,7 +918,7 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                         if (ev.kind != MediaKindFfi.TEXT) continue
                         if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
                         hiddenChats = hiddenChats - ev.fromHex
-                        val sender = names[ev.fromHex] ?: "Mesh User"
+                        val sender = cur.contactAliases[ev.fromHex] ?: names[ev.fromHex] ?: "Mesh User"
                         val bodyText = String(ev.data, Charsets.UTF_8)
                         val isReadNow = cur.activeChatId == ev.fromHex && cur.isChatVisible
                         msgs = msgs + ChatMessageUiModel(
@@ -833,7 +941,58 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
                             notifier.notifyMessage(sender, bodyText, ev.messageIdHex.hashCode())
                         }
                     }
-                    is MeshEventFfi.GroupMessageReceived -> Unit
+                    is MeshEventFfi.GroupMessageReceived -> {
+                        if (msgs.any { it.messageIdHex == ev.messageIdHex }) continue
+                        val group = groups[ev.groupIdHex] ?: continue
+                        if (!group.isPublic && ev.fromHex !in group.members) continue
+                        val payload = String(ev.data, Charsets.UTF_8)
+                        val parsedControl = if (ev.kind == MediaKindFfi.CONTROL) runCatching { org.json.JSONObject(payload) }.getOrNull() else null
+                        if (parsedControl?.optString("op") == "react") {
+                            val targetId = parsedControl.optString("id")
+                            val emoji = parsedControl.optString("emoji")
+                            if (targetId.isNotBlank() && emoji in setOf("👍", "❤️", "😂", "😮", "😢", "🙏")) {
+                                msgs = msgs.map { msg ->
+                                    if (msg.messageIdHex == targetId && msg.chatId == ev.groupIdHex && !msg.isDeleted) {
+                                        msg.copy(reactions = msg.reactions + (ev.fromHex to emoji))
+                                    } else msg
+                                }
+                            }
+                            continue
+                        }
+                        val text = if (parsedControl != null) {
+                            if (parsedControl.optString("op") == "message") parsedControl.optString("text").trim() else ""
+                        } else if (ev.kind == MediaKindFfi.TEXT) payload else ""
+                        if (text.isBlank()) continue
+                        val replyToId = parsedControl?.optString("replyToId")?.takeIf(String::isNotBlank)
+                        val replyText = parsedControl?.optString("replyToText")?.takeIf(String::isNotBlank)
+                        val replySender = parsedControl?.optString("replyToSender")?.takeIf(String::isNotBlank)
+                        hiddenChats = hiddenChats - ev.groupIdHex
+                        val sender = cur.contactAliases[ev.fromHex]
+                            ?: names[ev.fromHex]
+                            ?: cur.peerProfiles[ev.fromHex]?.displayName
+                            ?: "Mesh User"
+                        val readNow = cur.activeChatId == ev.groupIdHex && cur.isChatVisible
+                        msgs = msgs + ChatMessageUiModel(
+                            messageIdHex = ev.messageIdHex,
+                            chatId = ev.groupIdHex,
+                            senderName = sender,
+                            kind = MediaKindUi.TEXT,
+                            text = text,
+                            isOutgoing = false,
+                            isGroup = true,
+                            timestampMs = System.currentTimeMillis(),
+                            readReceiptSent = readNow,
+                            status = MessageDeliveryState.RECEIVED,
+                            hops = ev.hops.toInt(),
+                            replyToMessageId = replyToId,
+                            replyToText = replyText,
+                            replyToSender = replySender,
+                        )
+                        if (!readNow) {
+                            unread = unread + (ev.groupIdHex to ((unread[ev.groupIdHex] ?: 0) + 1))
+                            notifier.notifyMessage("${group.name} • $sender", text, ev.messageIdHex.hashCode())
+                        }
+                    }
                     is MeshEventFfi.MessageAcknowledged -> {
                         val now = System.currentTimeMillis()
                         msgs = msgs.map { m ->
@@ -855,7 +1014,9 @@ class MeshViewModel(application: Application) : AndroidViewModel(application) {
             cur.copy(
                 peers = peerList,
                 knownPeerNames = names,
+                contactAliases = cur.contactAliases,
                 peerProfiles = profiles,
+                groups = groups,
                 messages = msgs,
                 unreadCounts = unread,
                 hiddenChatIds = hiddenChats,

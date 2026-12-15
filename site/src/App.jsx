@@ -21,6 +21,7 @@ import {
   Smartphone,
   Sparkles,
   WifiOff,
+  Users,
   Zap,
 } from 'lucide-react'
 import { HeroPhoneMockup, StepPhonePreview } from './components/MeshPhoneMockup'
@@ -53,8 +54,8 @@ function MeshLogo({ className = 'h-8 w-8' }) {
 const STEPS = [
   {
     num: '01',
-    title: 'Generate Hardware-Sealed Keys',
-    desc: 'Open MeshChat and enter your display name. A unique Ed25519 signing key and X25519 key-exchange identity are generated offline in Rust and sealed in Android Keystore.',
+    title: 'Create a Stable Device Identity',
+    desc: 'A unique Ed25519 signing key, X25519 key-exchange identity, and verified device name are fixed at setup. Contact nicknames are local; private keys are sealed in Android Keystore.',
   },
   {
     num: '02',
@@ -64,7 +65,7 @@ const STEPS = [
   {
     num: '03',
     title: 'Chat Across Up to 7 Hops',
-    desc: 'Send end-to-end encrypted text. Intermediate phones relay opaque packets while only the recipient reads messages, with delivery receipts and encrypted local history.',
+    desc: 'Direct neighbors receive non-relayed TTL-1 packets; farther peers are reached over multi-hop mesh. Private chats and selected-member groups use end-to-end encryption.',
   },
 ]
 
@@ -105,11 +106,18 @@ const SCENARIO_CARDS = [
     meta: 'Zero cloud databases or trackers',
   },
   {
+    badge: 'Private + Public Rooms',
+    icon: Users,
+    title: 'Choose Your Mesh Audience',
+    body: 'Create a named group and invite discovered members through encrypted direct messages, or post in the public nearby room where every MeshChat client can read.',
+    meta: 'Public room is intentionally not confidential • group keys can be shared',
+  },
+  {
     badge: 'Rust Core Verified',
     icon: Cpu,
     title: 'Memory-Safe Shared Engine',
     body: 'Core routing, replay window protection, and AEAD framing run in Rust (`meshchat-core` + UniFFI) backed by integration, 5-node ring, and 250+ fuzz packet tests.',
-    meta: '19/19 Rust workspace tests passing',
+    meta: '20/20 Rust workspace tests passing',
   },
 ]
 
@@ -121,6 +129,14 @@ const FAQS = [
   {
     q: 'Can intermediate relay phones read messages they forward?',
     a: 'No. Direct messages are end-to-end encrypted with ChaCha20-Poly1305 using directional X25519 + HKDF-SHA256 keys before leaving your phone. Relay nodes only verify Ed25519 packet signatures and decrement TTL.',
+  },
+  {
+    q: 'Can I change the name of someone who messages me?',
+    a: 'Yes. Set a local nickname from their contact info. It only changes how their name appears on your device; their verified name and cryptographic identity remain unchanged.',
+  },
+  {
+    q: 'Is the nearby public room private?',
+    a: 'No. It is a shared public room for MeshChat clients on the reachable Bluetooth mesh. Use one-to-one chats or selected-member groups for private conversations. Group keys can be re-shared and are not individually revocable.',
   },
   {
     q: 'How does the Download APK button stay up to date?',
@@ -270,7 +286,7 @@ export default function App() {
                 ))}
               </div>
               <p>
-                <span className="font-semibold text-white">19/19 Rust tests passing</span> • ChaCha20-Poly1305 • Up to{' '}
+                <span className="font-semibold text-white">20/20 Rust tests passing</span> • ChaCha20-Poly1305 • Up to{' '}
                 <span className="text-cyan-300 font-medium">7 Bluetooth hops</span>
               </p>
             </div>
@@ -594,6 +610,7 @@ export default function App() {
             <p className="font-display font-semibold text-white">Security & Privacy</p>
             <ul className="mt-3 space-y-2 text-xs">
               <li><a href={`${REPO_URL}/blob/main/docs/SECURITY.md`} target="_blank" rel="noreferrer" className="hover:text-white transition">Threat Model</a></li>
+              <li><a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer" className="hover:text-white transition">Vulnerability Reporting</a></li>
               <li><a href={`${REPO_URL}/blob/main/protocol/packet-format.md`} target="_blank" rel="noreferrer" className="hover:text-white transition">Packet Format v2</a></li>
               <li><a href={`${REPO_URL}/blob/main/DOCUMENTATION.md`} target="_blank" rel="noreferrer" className="hover:text-white transition">Architecture Docs</a></li>
             </ul>

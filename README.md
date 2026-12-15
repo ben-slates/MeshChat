@@ -4,11 +4,15 @@ Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop **text messag
 
 > **Platform Support:** Android only (API 26+ / Android 8.0+).
 
+> **Current release:** 1.0.2 (version code 8). Cryptographic identity keys and the verified device name are fixed at setup; there is no in-app identity reset. Back up your device securely before reinstalling because identity export/restore is not currently supported.
+
 ---
 
 ## Download
 
 Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features and QR download.
+
+For vulnerability reporting and the app's security limitations, see [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -17,8 +21,10 @@ Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release
 - **Zero-Internet Bluetooth Mesh:** `AndroidManifest.xml` requests no `INTERNET` or Wi-Fi permissions. Discovery and packet delivery run purely over dual-role BLE GATT (Central + Peripheral) with 517-byte MTU negotiation and framed chunking.
 - **Multi-Hop Relaying (`TTL = 7`):** Intermediate MeshChat phones automatically verify packet signatures, decrement `TTL`, drop duplicates via a bounded LRU `DedupCache`, and relay opaque ciphertext to neighboring phones.
 - **End-to-End Encrypted Text:** Send UTF-8 messages, replies, reactions, edits, and deletes encrypted with `ChaCha20-Poly1305` using directional `X25519` + `HKDF-SHA256` keys and `Ed25519` signatures. Relay phones cannot decrypt direct chats. The Android client intentionally has no photo, profile-image, or voice-note features and requests no microphone permission.
+- **Private Groups & Nearby Public Room:** Create named rooms and select discovered members; the random group key is delivered to invitees inside E2E-encrypted direct messages. Every client also joins a public mesh room that anyone can read. Shared group keys can be re-shared and are not individually revocable.
+- **Stable Identity & Local Contact Names:** Assign a private nickname to any contact without changing their verified name or cryptographic ID. Direct BLE neighbors receive TTL-1 packets that are not relayed; multi-hop delivery remains available for farther peers.
 - **On-Device Security:** Private keys are zeroized on drop in Rust (`zeroize`) and encrypted at rest using hardware-backed Android Keystore (`AES-256-GCM`). Includes optional **Fingerprint / Biometric App Lock** (`androidx.biometric`).
-- **Black ASCII-Inspired UI (Jetpack Compose):** True-black surfaces, monospaced type, phosphor-green accents, chat search, multi-select, swipe-right replies, message reactions, delivery double-ticks (`✓✓`), editable Display Name / Bio, scannable Profile QR code (`com.google.zxing:core`), high-priority message notifications, in-app Privacy Policy viewer, and an auto-starting persistent Foreground Service (`connectedDevice`).
+- **Black ASCII-Inspired UI (Jetpack Compose):** True-black surfaces, monospaced type, phosphor-green accents, chat search, multi-select, swipe-right replies, message reactions, local contact nicknames, editable bio, scannable Profile QR code (`com.google.zxing:core`), high-priority message notifications, in-app Privacy Policy viewer, and an auto-starting persistent Foreground Service (`connectedDevice`).
 
 ---
 

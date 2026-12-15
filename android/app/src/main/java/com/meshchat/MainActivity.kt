@@ -277,10 +277,15 @@ private fun MeshChatRoot(
         PeerProfileScreen(
             peerIdHex = openProfilePeerId,
             state = state,
+            onRenameContact = { nickname ->
+                vm.renameContact(openProfilePeerId, nickname)
+                Toast.makeText(activity, "Contact nickname saved on this device", Toast.LENGTH_SHORT).show()
+            },
             onOpenChat = {
                 val peer = state.peers.firstOrNull { it.deviceIdHex == openProfilePeerId }
                 val prof = state.peerProfiles[openProfilePeerId]
-                val title = peer?.displayName
+                val title = state.contactAliases[openProfilePeerId]
+                    ?: peer?.displayName
                     ?: prof?.displayName?.takeIf { it.isNotBlank() }
                     ?: state.knownPeerNames[openProfilePeerId]
                     ?: "Mesh User"
@@ -309,7 +314,7 @@ private fun MeshChatRoot(
             subtitle = openChat.subtitle,
             isGroup = openChat.isGroup,
             state = state,
-            onSendText = { text, replyTo -> vm.sendText(openChat.id, text, replyTo) },
+            onSendText = { text, replyTo -> vm.sendText(openChat.id, text, replyTo, openChat.isGroup) },
             onReactToMessage = { messageId, emoji -> vm.reactToMessage(openChat.id, messageId, emoji) },
             onEditMessage = { msgId, newText -> vm.editMessage(openChat.id, msgId, newText) },
             onDeleteForMe = vm::deleteMessageForMe,
@@ -319,7 +324,7 @@ private fun MeshChatRoot(
                 cm?.setPrimaryClip(ClipData.newPlainText("MeshChat", text))
                 Toast.makeText(activity, "Message copied", Toast.LENGTH_SHORT).show()
             },
-            onOpenContactInfo = { contactInfoPeerId = openChat.id },
+            onOpenContactInfo = { if (!openChat.isGroup) contactInfoPeerId = openChat.id },
             onBack = {
                 activeChat = null
             },
@@ -435,18 +440,33 @@ private fun MeshChatRoot(
                 onFixPermissions = { btPermLauncher.launch(btPerms) },
                 onEnableBluetooth = { promptEnableBluetooth() },
             )
+            if (state.hasIdentity && state.setupError != null) {
+                Surface(
+                    color = MeshColors.Warning.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        "Identity recovery required: ${state.setupError}",
+                        color = MeshColors.Warning,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
             when (selectedTab) {
                 0 -> ChatsTab(
                     state = state,
                     onOpenChat = { id, title, sub, isGroup ->
                         activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
-                    onOpenContactInfo = { peerId -> contactInfoPeerId = peerId },
+                    onOpenContactInfo = { peerId -> if (state.groups[peerId] == null) contactInfoPeerId = peerId },
                     onDeleteChat = vm::deleteConversation,
                 )
                 1 -> NearbyTab(
                     state = state,
                     onRefresh = vm::refreshDiscovery,
+                    onCreateGroup = vm::createGroup,
                     onOpenChat = { id, title, sub, isGroup ->
                         activeChat = ActiveChatTarget(id, title, sub, isGroup)
                     },
@@ -477,7 +497,6 @@ private fun MeshChatRoot(
                     },
                     onToggleBackground = vm::toggleForegroundService,
                     onOpenPrivacyPolicy = { subScreen = SettingsSubScreen.PRIVACY_POLICY },
-                    onReset = vm::resetIdentity,
                 )
             }
         }

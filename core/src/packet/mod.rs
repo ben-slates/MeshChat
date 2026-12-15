@@ -37,6 +37,8 @@ pub const MAX_MESH_PAYLOAD_BYTES: usize = 512 * 1024;
 
 /// Packet flag indicating payload is ChaCha20-Poly1305 encrypted (`ciphertext || 16B tag`).
 pub const FLAG_ENCRYPTED: u8 = 0x01;
+/// Direct-only delivery: packet TTL is one and relays must not rebroadcast it.
+pub const FLAG_DIRECT_ONLY: u8 = 0x02;
 
 /// Default multi-hop TTL.
 pub const DEFAULT_TTL: u8 = 5;
@@ -239,8 +241,7 @@ impl MeshPacket {
         let seq_num = u32::from_be_bytes([bytes[30], bytes[31], bytes[32], bytes[33]]);
         let mut nonce = [0u8; AEAD_NONCE_LEN];
         nonce.copy_from_slice(&bytes[34..46]);
-        let payload_len =
-            u32::from_be_bytes([bytes[46], bytes[47], bytes[48], bytes[49]]) as usize;
+        let payload_len = u32::from_be_bytes([bytes[46], bytes[47], bytes[48], bytes[49]]) as usize;
 
         if payload_len > MAX_MESH_PAYLOAD_BYTES {
             return Err(CoreError::PayloadTooLarge {

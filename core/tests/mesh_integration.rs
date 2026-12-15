@@ -8,6 +8,7 @@
 
 use meshchat_core::{
     CoreError, DeviceId, DeviceIdentity, MeshConfig, MeshEvent, MeshNode, PacketType,
+    FLAG_DIRECT_ONLY,
 };
 
 fn flush_tx(node: &mut MeshNode, now_ms: u64) -> Vec<meshchat_core::MeshPacket> {
@@ -267,4 +268,30 @@ fn encrypted_group_messaging() {
     assert!(!eve_evs
         .iter()
         .any(|e| matches!(e, MeshEvent::GroupMessageReceived { .. })));
+}
+
+#[test]
+fn direct_neighbor_messages_are_not_relayed() {
+    let mut alice = MeshNode::new(DeviceIdentity::generate("Alice"), MeshConfig::default());
+    let mut bob = MeshNode::new(DeviceIdentity::generate("Bob"), MeshConfig::default());
+    let t = 1_000;
+    alice.add_known_peer(bob.identity().public_identity(), t).unwrap();
+    bob.add_known_peer(alice.identity().public_identity(), t).unwrap();
+
+    alice
+        .send_direct_message(bob.device_id(), b"Direct path", t)
+        .unwrap();
+    let packet = alice.pop_next_tx(t).unwrap().packet;
+    assert_eq!(packet.ttl, 1);
+    assert_ne!(packet.flags & FLAG_DIRECT_ONLY, 0);
+
+    let events = bob.on_receive_packet(packet, t, None).unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        MeshEvent::DirectMessageReceived { plaintext, hops: 0, .. }
+        if plaintext == b"Direct path"
+    )));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, MeshEvent::PacketForwarded { .. })));
 }

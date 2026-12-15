@@ -7,6 +7,8 @@
 
 > **Current Android client scope:** Text-only chat. Photo/profile-image and voice-note capture, playback, and sending have been removed; the Android client ignores legacy image/audio message kinds and requests no microphone permission. The Rust wire protocol still documents legacy media discriminators for backward compatibility, not as current app features.
 
+> **Security policy:** Vulnerability reporting, threat boundaries, and known group/identity limitations are documented in [`SECURITY.md`](SECURITY.md).
+
 ---
 
 ## Table of Contents
@@ -129,7 +131,7 @@ flowchart LR
 | `core/src/scheduler/mod.rs` | Rust | `TxPriority`, `BackoffConfig`, `TxScheduler` |
 | `core/src/storage/mod.rs` | Rust | `PendingMessage`, `StorageBackend`, `InMemoryStorage`, `FileStorage` |
 | `core/src/routing/mod.rs` | Rust | `MeshConfig`, `MeshEvent`, `MeshNode` (routing + store-and-forward) |
-| `core/tests/mesh_integration.rs` | Rust | 5 multi-hop, loop, replay, store-and-forward, and group tests |
+| `core/tests/mesh_integration.rs` | Rust | 6 multi-hop, loop, replay, store-and-forward, direct-only, and group tests |
 | `core/tests/security_and_perf.rs` | Rust | 250+ packet fuzz tests, 5-node ring loop test, 200 KB latency benchmark |
 | `ffi/Cargo.toml` | TOML | `meshchat-ffi` UniFFI 0.28 `cdylib`/`staticlib` + `uniffi-bindgen` binary |
 | `ffi/src/lib.rs` | Rust | Thread-safe `MeshEngine`, `MediaKindFfi`, `PeerInfoFfi`, `MeshEventFfi` |
@@ -184,7 +186,7 @@ Defined in `core/src/packet/mod.rs`. All multi-byte integers are **big-endian (n
 | `2` | 1 B | `version` | `u8` | Protocol version (`0x02`) |
 | `3` | 1 B | `packet_type` | `u8` | `0x01` Announce • `0x02` DirectMessage • `0x03` GroupMessage • `0x04` Ack • `0x05` KeyExchange |
 | `4` | 1 B | `ttl` | `u8` | Remaining hop budget (starts at `7`, decremented per relay, dropped at `1` after local delivery) |
-| `5` | 1 B | `flags` | `u8` | Bit 0 (`0x01`): `FLAG_ENCRYPTED` (payload ends with 16-byte Poly1305 tag) |
+| `5` | 1 B | `flags` | `u8` | Bit 0 (`0x01`): `FLAG_ENCRYPTED`; bit 1 (`0x02`): `FLAG_DIRECT_ONLY` (TTL 1; do not relay) |
 | `6..14` | 8 B | `sender_id` | `DeviceId` | `SHA-256("MeshChat-DeviceId-v1" \|\| ed25519_pub)[..8]` |
 | `14..22` | 8 B | `dest_id` | `DeviceId` | Recipient `DeviceId` or `0xFFFFFFFFFFFFFFFF` (`BROADCAST_ID`) |
 | `22..30` | 8 B | `message_id` | `MessageId` | CSPRNG 64-bit random identifier (LRU dedup key with `sender_id`) |
@@ -585,7 +587,7 @@ stateDiagram-v2
     ChatsTab --> ChatThread : Tap Peer
     NearbyTab --> ChatThread : Tap Peer
     ChatThread --> ChatsTab : BackHandler / TopBar Back Arrow
-    SettingsTab --> WelcomeSetup : Clear Identity & Reset Keys
+        SettingsTab --> Profile : Stable device identity
 ```
 
 - **Keyboard Handling:** `AndroidManifest.xml` sets `android:windowSoftInputMode="adjustResize"`. `ChatThreadScreen` uses `contentWindowInsets = WindowInsets.statusBars` on `Scaffold` and applies `.navigationBarsPadding().imePadding()` strictly to the inner content column so the `TopAppBar` remains pinned while the bottom composer rises cleanly above the IME.
@@ -671,7 +673,7 @@ cp app/build/outputs/apk/debug/app-debug.apk ~/Desktop/MeshChat.apk
 ### 14.2 Common Android BLE Troubleshooting
 - **Phones on Android 8–11 not finding each other:** Android ≤ 11 requires both **Location permission** AND the system **Location (GPS) toggle** to be ON for BLE scanning to return results.
 - **Aggressive OEM Battery Killers (Xiaomi/Oppo/Vivo/Samsung):** Disable battery optimization for MeshChat so `MeshForegroundService` can maintain continuous BLE GATT relay links with the screen off.
-- **Stale Identity after Reinstall:** Use **Settings → Clear Identity & Reset Keys** to regenerate fresh Ed25519 + X25519 keys cleanly.
+- **Identity unavailable after reinstall or app-data loss:** identity reset is intentionally not offered in-app because a new key would make the device appear as a different peer. Current Android Keystore ciphertext is installation-local; there is no supported backup/restore flow yet.
 
 ---
 
@@ -723,10 +725,10 @@ This table records the Android implementation found in the repository source, no
 | Area | Requested capability | Source audit status | Current implementation / gap |
 |---|---|---|---|
 | Core messaging | One-to-one chat, delivery and read receipts | Implemented | BLE direct messages, ACK state, read-receipt control messages, and chat UI. |
-| Core messaging | Group rooms; host and join | Partial | Rust core/FFI has encrypted group primitives and join/send APIs; Android event handling currently discards `GroupMessageReceived`, and no complete room UI/host lifecycle is wired. |
+| Core messaging | Specific-member encrypted groups and shared public room | Implemented (with limits) | Create a group from discovered peers; a random group key is sent only to selected members in E2E-encrypted direct invitations. All clients also join the public nearby room. Shared keys can be re-shared and cannot be revoked; create a new group if membership must change. The public room is readable by any MeshChat client. |
 | Core messaging | Local message history (SQLite/Room) | Partial | Local messages/media/profiles are encrypted with Android Keystore AES-GCM in a JSON index and encrypted files; this is not SQLite/Room. |
 | Core messaging | Typing indicator and nearby/online status | Partial | Nearby discovery and peer last-seen/online-ish states exist; no typing-indicator protocol/UI was found. |
-| Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text replies (with quoted sender/text), text edit, delete-for-everyone, and six emoji reactions are sent through the encrypted control channel. Reply is currently text-only; group-message UI is not wired. |
+| Core messaging | Reply, edit, delete for both devices, emoji reactions | Partial | Text replies, direct-chat edits/deletes, and six emoji reactions are supported; group chat supports text, replies, and reactions. |
 | Core messaging | Local message search | Partial | Chat-list filtering exists; no search within a conversation's message history found. |
 | Media and sharing | Images and voice notes over Bluetooth | Removed from Android client | The Android UI, picker, encoder, recorder, player, and microphone permission have been removed. Legacy Rust/FFI packet kinds remain for protocol compatibility and are ignored by the current Android client. |
 | Media and sharing | Generic files, transfer progress, resume after disconnect | Not implemented | BLE chunks currently provide packet transfer/reassembly; no file-picker transfer, persisted transfer state, progress/resume protocol found. |
@@ -736,7 +738,7 @@ This table records the Android implementation found in the repository source, no
 | Discovery and connection | QR code pairing / identity verification | Partial | QR profile payload and QR generation are implemented; the scan-to-verify/pairing flow is not confirmed by the current UI audit. |
 | Discovery and connection | Auto-reconnect to known peers | Partial | BLE scan/connect retries and known peer identity exist; no explicit durable reconnect policy or end-to-end device test documented. |
 | Discovery and connection | BLE discovery plus Classic Bluetooth transfer | Partial | Dual-role BLE GATT only; no Classic Bluetooth bulk-transfer transport found. |
-| Mesh networking | Multi-hop relay, store-and-forward, hop limit, dedup | Implemented | Rust routing core implements TTL-limited relaying, offline queueing, and bounded deduplication; Android transport is BLE GATT. |
+| Mesh networking | Multi-hop relay, store-and-forward, hop limit, dedup | Implemented | Rust routing core implements TTL-limited relaying, offline queueing, and bounded deduplication. When the destination is a direct BLE neighbor, text and ACK packets use TTL 1 and are not rebroadcast; otherwise normal mesh forwarding applies. |
 | Security and privacy | End-to-end encryption (ECDH, AES-GCM) | Partial | Current core uses X25519/HKDF and ChaCha20-Poly1305 for message AEAD (not AES-GCM); AES-GCM is used for local Android Keystore persistence. |
 | Security and privacy | Fingerprint or QR identity verification | Partial | Self-certifying device IDs/public keys and profile QR payload exist; explicit fingerprint-confirmation workflow was not found. |
 | Security and privacy | Self-destructing messages and anonymous mode | Not implemented | No expiry timer or no-account/anonymous mode found. |
@@ -745,6 +747,7 @@ This table records the Android implementation found in the repository source, no
 | Security and privacy | Block and mute users locally | Partial | A block-shaped control is present in the chat UI; a persistent block/mute policy that filters inbound messages was not confirmed. |
 | Quality of life | Foreground service and local notifications | Implemented | Foreground mesh service and message notifications are implemented. |
 | Quality of life | Dark mode, themes, profile photo and status | Partial | True-black ASCII-inspired theme and text bio are present; profile images, multiple themes, and a richer status system are not part of the current client. |
+| Quality of life | Stable device identity and contact names | Implemented | Cryptographic keys and the verified device name are fixed at setup; no in-app identity reset or own-name editing is exposed. Contacts can have private local nicknames without changing verified identity. Identity backup/restore is not implemented. |
 | Quality of life | Battery optimization settings | Not implemented | No user-facing battery-optimization guidance/intent found. |
 | Quality of life | Local backup/export or Bluetooth phone transfer | Not implemented | Identity export is internal to Keystore persistence; no user-driven backup/export/import flow found. |
 | Extras | Classroom/event announcement channel | Partial | Broadcast/group primitives exist in Rust; no complete Android announcement-channel UI was found. |
@@ -756,4 +759,4 @@ This table records the Android implementation found in the repository source, no
 
 The chat list supports long-press selection and a WhatsApp-style **View contact / Delete chat** menu. Deletion removes that conversation's messages, unread badge, and locally persisted media on this device; it does not send a deletion command to the other person's device. The chat is hidden from the list until a new message arrives. History remains encrypted at rest and the hidden-chat marker is persisted in the encrypted history index.
 
-Text replies and reactions are available from the message action menu. Replies include a quoted text preview and are delivered in an E2E-encrypted control payload; reactions are limited to 👍, ❤️, 😂, 😮, 😢, and 🙏 and are synchronized to the other participant. These controls currently apply to one-to-one text conversations.
+Text replies and reactions are available from the message action menu. Replies include a quoted text preview and are delivered in an E2E-encrypted control payload; reactions are limited to 👍, ❤️, 😂, 😮, 😢, and 🙏. Private groups are created with random IDs and keys; the key is sent to selected discovered members via direct-message E2E encryption. Group keys are shared secrets rather than revocable member credentials, so an invited member can share the key outside the app. The Nearby Public room intentionally offers no confidentiality: any MeshChat installation can decrypt its messages.

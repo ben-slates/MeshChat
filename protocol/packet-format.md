@@ -1,6 +1,6 @@
 # MeshChat Mesh Layer Packet Format (v1 — Implemented)
 
-The acoustic link layer ([acoustic-protocol.md](acoustic-protocol.md)) transports opaque binary payloads up to 1,024 bytes. The MeshChat mesh engine (`core/src/packet/mod.rs`) serializes and authenticates versioned binary packets carried inside that payload.
+The Bluetooth Low Energy GATT transport carries opaque framed binary payloads. The MeshChat mesh engine (`core/src/packet/mod.rs`) serializes and authenticates versioned binary packets carried inside those frames.
 
 ## Versioned Mesh Packet Layout (v1, Big-Endian)
 
@@ -10,7 +10,7 @@ The acoustic link layer ([acoustic-protocol.md](acoustic-protocol.md)) transport
 | 2 | 1 B | `version` | Protocol version (`0x01`) |
 | 3 | 1 B | `packet_type` | `0x01` Announce, `0x02` DirectMessage, `0x03` GroupMessage, `0x04` Ack, `0x05` KeyExchange |
 | 4 | 1 B | `ttl` | Remaining hop count (decremented at each forwarder; dropped at `0`) |
-| 5 | 1 B | `flags` | Bit 0 (`0x01`): `FLAG_ENCRYPTED` (payload ends with 16-byte Poly1305 tag) |
+| 5 | 1 B | `flags` | Bit 0 (`0x01`): `FLAG_ENCRYPTED`; bit 1 (`0x02`): `FLAG_DIRECT_ONLY` (TTL 1; no relay forwarding) |
 | 6 | 8 B | `sender_id` | Self-certifying device ID: `SHA-256("MeshChat-DeviceId-v1" \|\| ed25519_pub)[..8]` |
 | 14 | 8 B | `dest_id` | Destination `DeviceId`, Group ID, or `0xFFFFFFFFFFFFFFFF` for broadcast |
 | 22 | 8 B | `message_id` | Globally unique random 64-bit message ID (LRU deduplication key with `sender_id`) |
