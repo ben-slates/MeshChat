@@ -1,6 +1,6 @@
 # MeshChat — Complete Engineering Documentation (A–Z)
 
-> **App Version:** 1.0.1 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
+> **App Version:** 1.0.2 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
 > **Stack:** Shared Rust Core (`meshchat-core`) + UniFFI 0.28 (`meshchat-ffi`) + Native Android Kotlin / Jetpack Compose (`android/`)  
 > **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
 > **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
