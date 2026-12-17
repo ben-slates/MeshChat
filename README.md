@@ -4,13 +4,13 @@ Offline, end-to-end encrypted Bluetooth Low Energy (BLE) multi-hop **text messag
 
 > **Platform Support:** Android only (API 26+ / Android 8.0+).
 
-> **Current release:** 1.0.2 (version code 8). Cryptographic identity keys and the verified device name are fixed at setup; there is no in-app identity reset. Back up your device securely before reinstalling because identity export/restore is not currently supported.
+> **Current release:** 1.0.0 (version code 14). This is the Bluetooth-only build with no online accounts or Firebase integration. Cryptographic identity keys and the verified device name are fixed at setup; there is no in-app identity reset. Back up your device securely before reinstalling because identity export/restore is not currently supported.
 
 ---
 
 ## Download
 
-Download the signed Android APK (`MeshChat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features and QR download.
+Download the signed Android APK (`meshchat.apk`) from the [latest GitHub Release](https://github.com/ben-slates/MeshChat/releases/latest/download/meshchat.apk), or visit the [MeshChat landing page](https://ben-slates.github.io/MeshChat/) for features and QR download.
 
 For vulnerability reporting and the app's security limitations, see [SECURITY.md](SECURITY.md).
 

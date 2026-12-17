@@ -27,7 +27,7 @@ import {
 import { HeroPhoneMockup, StepPhonePreview } from './components/MeshPhoneMockup'
 import { QrCodeGraphic, QrDownloadModal } from './components/QrDownloadModal'
 
-const FALLBACK_APK_URL = 'https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk'
+const FALLBACK_APK_URL = 'https://github.com/ben-slates/MeshChat/releases/latest/download/meshchat.apk'
 const RELEASES_URL = 'https://github.com/ben-slates/MeshChat/releases'
 const REPO_URL = 'https://github.com/ben-slates/MeshChat'
 
@@ -140,7 +140,7 @@ const FAQS = [
   },
   {
     q: 'How does the Download APK button stay up to date?',
-    a: 'Every Download button links directly to the latest GitHub Release asset (/releases/latest/download/MeshChat.apk) and queries the GitHub Releases API for the live version tag and APK size.',
+    a: 'Every Download button links directly to the latest GitHub Release asset (/releases/latest/download/meshchat.apk) and queries the GitHub Releases API for the live version tag and APK size.',
   },
   {
     q: 'What Android devices are supported?',
@@ -150,10 +150,10 @@ const FAQS = [
 
 export default function App() {
   const [releaseInfo, setReleaseInfo] = useState({
-    tag: 'v1.0.1',
+    tag: 'v1.0.0',
     apkUrl: FALLBACK_APK_URL,
     sizeLabel: '12.7 MB',
-    htmlUrl: `${RELEASES_URL}/tag/v1.0.1`,
+    htmlUrl: `${RELEASES_URL}/tag/v1.0.0`,
   })
   const [activeStep, setActiveStep] = useState(0)
   const [openFaq, setOpenFaq] = useState(0)
@@ -172,7 +172,7 @@ export default function App() {
           : null
         const sizeMb = apkAsset?.size ? `${(apkAsset.size / (1024 * 1024)).toFixed(1)} MB` : '12.7 MB'
         setReleaseInfo({
-          tag: data.tag_name || 'v1.0.1',
+          tag: data.tag_name || 'v1.0.0',
           apkUrl: apkAsset?.browser_download_url || FALLBACK_APK_URL,
           sizeLabel: sizeMb,
           htmlUrl: data.html_url || RELEASES_URL,
@@ -202,7 +202,7 @@ export default function App() {
 
           <a
             href={releaseInfo.apkUrl}
-            download="MeshChat.apk"
+            download="meshchat.apk"
             className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 hover:brightness-110 transition"
           >
             <Download className="h-3.5 w-3.5" />
@@ -247,7 +247,7 @@ export default function App() {
             <div className="mt-8 flex flex-wrap items-center gap-3.5">
               <a
                 href={releaseInfo.apkUrl}
-                download="MeshChat.apk"
+                download="meshchat.apk"
                 className="inline-flex items-center gap-3 rounded-2xl bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-indigo-500/30 hover:brightness-110 transition"
               >
                 <Download className="h-5 w-5" />
@@ -556,11 +556,11 @@ export default function App() {
                 <div className="mt-7 flex flex-wrap items-center gap-3.5">
                   <a
                     href={releaseInfo.apkUrl}
-                    download="MeshChat.apk"
+                    download="meshchat.apk"
                     className="inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-[#6366F1] to-[#06B6D4] px-6 py-3 text-sm font-bold text-white shadow-xl shadow-indigo-500/30 hover:brightness-110 transition"
                   >
                     <Download className="h-4 w-4" />
-                    Download MeshChat.apk ({releaseInfo.sizeLabel})
+                    Download meshchat.apk ({releaseInfo.sizeLabel})
                   </a>
                   <a
                     href={releaseInfo.htmlUrl}
@@ -602,7 +602,7 @@ export default function App() {
             <ul className="mt-3 space-y-2 text-xs">
               <li><a href="#features" className="hover:text-white transition">Features</a></li>
               <li><a href="#how-it-works" className="hover:text-white transition">How It Works</a></li>
-              <li><a href={releaseInfo.apkUrl} download="MeshChat.apk" className="hover:text-white transition">Download APK</a></li>
+              <li><a href={releaseInfo.apkUrl} download="meshchat.apk" className="hover:text-white transition">Download APK</a></li>
             </ul>
           </div>
 

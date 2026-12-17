@@ -1,6 +1,6 @@
 # MeshChat — Complete Engineering Documentation (A–Z)
 
-> **App Version:** 1.0.2 (Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
+> **App Version:** 1.0.0 (version code 14; Protocol v2 — Bluetooth-Only Multi-Hop Encrypted Mesh)
 > **Stack:** Shared Rust Core (`meshchat-core`) + UniFFI 0.28 (`meshchat-ffi`) + Native Android Kotlin / Jetpack Compose (`android/`)  
 > **Transport:** Dual-Role Bluetooth Low Energy (BLE) GATT Central + Peripheral (Zero Wi-Fi, Zero Internet, Zero Pairing)  
 > **Cryptography:** `ChaCha20-Poly1305` (AEAD) • `X25519` (ECDH) • `HKDF-SHA256` • `Ed25519` (Signatures) • `Android Keystore AES-256-GCM`
@@ -708,7 +708,7 @@ gh api repos/ben-slates/MeshChat/pages
 
 ### 15.3 Release Downloads
 
-The landing page requests `https://api.github.com/repos/ben-slates/MeshChat/releases/latest` to show the current release tag, release page, APK size, and APK asset URL. Download buttons use the latest release APK asset when available, with `https://github.com/ben-slates/MeshChat/releases/latest/download/MeshChat.apk` as the fallback. The QR code encodes the direct APK URL. These network requests belong to the website; they do not change the Android app's offline-only permission model.
+The landing page requests `https://api.github.com/repos/ben-slates/MeshChat/releases/latest` to show the current release tag, release page, APK size, and APK asset URL. Download buttons use the latest release APK asset when available, with `https://github.com/ben-slates/MeshChat/releases/latest/download/meshchat.apk` as the fallback. The QR code encodes the direct APK URL. These network requests belong to the website; they do not change the Android app's offline-only permission model.
 
 ### 15.4 Troubleshooting
 
